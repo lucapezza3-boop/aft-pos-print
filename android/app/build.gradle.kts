@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "it.aftvisual.aft_pos_print"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
