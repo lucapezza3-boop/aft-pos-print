@@ -6,24 +6,26 @@ import 'package:intl/intl.dart';
 import 'models.dart';
 
 class EscPosService {
-  static const int lineChars = 48; // 80mm paper standard Font A
+  static const int lineChars = 48; // 80mm Font A
 
   // Comandi base ESC/POS
   static List<int> get init => [0x1B, 0x40];
   static List<int> get alignLeft => [0x1B, 0x61, 0x00];
   static List<int> get alignCenter => [0x1B, 0x61, 0x01];
   static List<int> get alignRight => [0x1B, 0x61, 0x02];
+  static List<int> get fontA => [0x1B, 0x4D, 0x00]; // 48 col
+  static List<int> get fontB => [0x1B, 0x4D, 0x01]; // 64 col (micro-testo legale)
   static List<int> get boldOn => [0x1B, 0x45, 0x01];
   static List<int> get boldOff => [0x1B, 0x45, 0x00];
   static List<int> get sizeNormal => [0x1D, 0x21, 0x00];
   static List<int> get sizeDouble => [0x1D, 0x21, 0x11];
   static List<int> get sizeTall => [0x1D, 0x21, 0x01];
-  static List<int> get cutPaper => [0x0A, 0x0A, 0x0A, 0x1D, 0x56, 0x41, 0x03];
+  static List<int> get cutPaper => [0x0A, 0x0A, 0x0A, 0x0A, 0x1D, 0x56, 0x41, 0x03];
   static List<int> get beep => [0x1B, 0x42, 0x02, 0x02];
 
   static String _sanitize(String text) {
     return text
-        .replaceAll('€', 'EUR ')
+        .replaceAll('€', 'EUR')
         .replaceAll('à', 'a\'')
         .replaceAll('è', 'e\'')
         .replaceAll('é', 'e\'')
@@ -40,6 +42,8 @@ class EscPosService {
 
   static List<int> _txt(String text) => latin1.encode(_sanitize(text));
 
+  static String _fmtEur(double val) => val.toStringAsFixed(2).replaceAll('.', ',');
+
   static String _row(String left, String right, {int width = 48}) {
     final l = _sanitize(left);
     final r = _sanitize(right);
@@ -50,7 +54,52 @@ class EscPosService {
     return '$l${' ' * space}$r\n';
   }
 
+  /// Due colonne affiancate a sinistra (es. Negozio: 9455 | Cassa: 2)
+  static String _twoCols(String col1, String col2, {int col2Start = 24}) {
+    final c1 = _sanitize(col1);
+    final c2 = _sanitize(col2);
+    final pad = (col2Start - c1.length).clamp(2, 40);
+    return '$c1${' ' * pad}$c2\n';
+  }
+
+  /// Spezza testo su più righe pulite per colonna stretta
+  static List<String> _wrapText(String text, int maxLen) {
+    final clean = _sanitize(text).trim();
+    if (clean.isEmpty) return [''];
+    final words = clean.split(RegExp(r'\s+'));
+    final lines = <String>[];
+    var current = '';
+    for (final w in words) {
+      if (current.isEmpty) {
+        current = w;
+      } else if (current.length + 1 + w.length <= maxLen) {
+        current += ' $w';
+      } else {
+        lines.add(current);
+        current = w;
+      }
+    }
+    if (current.isNotEmpty) lines.add(current);
+    return lines;
+  }
+
   static String _divider([String char = '-']) => '${char * lineChars}\n';
+
+  /// Barcode nativo ESC/POS Code128 (GS k 73) con testo HRI sotto
+  static List<int> _barcode128(String data) {
+    final clean = _sanitize(data).replaceAll(RegExp(r'[^A-Za-z0-9\-]'), '');
+    if (clean.isEmpty) return [];
+    // Prefisso Code B: {B
+    final payload = latin1.encode('{B$clean');
+    return <int>[
+      0x1D, 0x48, 0x02, // HRI sotto il barcode
+      0x1D, 0x66, 0x01, // Font B per HRI
+      0x1D, 0x68, 0x46, // Altezza barcode 70 dots
+      0x1D, 0x77, 0x02, // Larghezza barra 2
+      0x1D, 0x6B, 0x49, payload.length,
+      ...payload,
+    ];
+  }
 
   /// Invio diretto byte via TCP Socket porta 9100
   static Future<void> sendBytes(String ip, int port, List<int> bytes) async {
@@ -70,17 +119,16 @@ class EscPosService {
       ..._txt('AFT POS-PRINT\n'),
       ...sizeNormal,
       ...boldOff,
-      ..._txt('Test connessione rete OK\n'),
+      ..._txt('\nTest connessione rete OK\n'),
       ..._txt('Stampante: $label\n'),
       ..._txt('IP: $ip:$port\n'),
-      ..._txt(_divider('=')),
       ...beep,
       ...cutPaper,
     ];
     await sendBytes(ip, port, bytes);
   }
 
-  /// Cambio IP hardware Xprinter (comando 1F 1B 1F 91 00 49 50 + 4 byte IP)
+  /// Cambio IP hardware Xprinter
   static Future<void> changeXprinterIp(String currentIp, int port, String newIp) async {
     final parts = newIp.split('.').map((e) => int.parse(e.trim())).toList();
     if (parts.length != 4 || parts.any((p) => p < 0 || p > 255)) {
@@ -123,12 +171,11 @@ class EscPosService {
     return found;
   }
 
-  /// Converte immagine in comando raster ESC/POS (GS v 0) largh. max 576px (72mm)
+  /// Converte immagine in comando raster ESC/POS (GS v 0)
   static List<int> imageToEscPosRaster(Uint8List imageBytes, {int maxWidth = 576, int threshold = 150}) {
     final decoded = img.decodeImage(imageBytes);
     if (decoded == null) return [];
 
-    // Sfondo bianco per PNG trasparenti
     final canvas = img.Image(width: decoded.width, height: decoded.height);
     img.fill(canvas, color: img.ColorRgb8(255, 255, 255));
     img.compositeImage(canvas, decoded);
@@ -165,7 +212,7 @@ class EscPosService {
     ];
   }
 
-  /// Stampa Comanda Reparto (Bar / Pizzeria / Cucina) o Annullamento
+  /// Stampa Comanda Reparto
   static Future<void> printKitchenTicket({
     required PrinterDevice printer,
     required KitchenOrder order,
@@ -223,7 +270,7 @@ class EscPosService {
     await sendBytes(printer.ip, printer.port, bytes);
   }
 
-  /// Stampa Scontrino Personalizzato completo
+  /// Stampa Scontrino Commerciale ad alta fedeltà (layout pulito a colonne + doppia altezza + Code128)
   static Future<void> printReceipt({
     required PrinterDevice printer,
     required ReceiptConfig config,
@@ -232,73 +279,152 @@ class EscPosService {
     required String paymentMethod,
     required DateTime dateTime,
     required int docNumber,
+    double? tenderedAmount,
   }) async {
-    final dtStr = DateFormat('dd/MM/yyyy HH:mm').format(dateTime);
-    final bytes = <int>[...init, ...alignCenter];
+    final dateOnly = DateFormat('dd-MM-yyyy').format(dateTime);
+    final dateShort = DateFormat('d/MM/yy').format(dateTime);
+    final timeOnly = DateFormat('HH:mm').format(dateTime);
+    final docFormatted = '1066-${docNumber.toString().padLeft(4, '0')}';
 
+    final bytes = <int>[...init, ...fontA, ...alignCenter];
+
+    // 1. Logo raster (se presente)
     if (config.logoBase64.isNotEmpty) {
       try {
         final logoBytes = base64Decode(config.logoBase64);
-        bytes.addAll(imageToEscPosRaster(logoBytes, maxWidth: 320));
+        bytes.addAll(imageToEscPosRaster(logoBytes, maxWidth: 360));
         bytes.addAll(_txt('\n'));
       } catch (_) {}
     }
 
+    // 2. Intestazione società e dati fiscali
     bytes.addAll([
       ...boldOn,
-      ...sizeTall,
       ..._txt('${config.businessName}\n'),
-      ...sizeNormal,
       ...boldOff,
-      if (config.address.isNotEmpty) ..._txt('${config.address}\n'),
-      if (config.vatNumber.isNotEmpty) ..._txt('${config.vatNumber}\n'),
-      if (config.phone.isNotEmpty) ..._txt('${config.phone}\n'),
-      ..._txt(_divider('=')),
+    ]);
+
+    if (config.legalSubtitle.isNotEmpty) {
+      bytes.addAll(fontB);
+      for (final line in _wrapText(config.legalSubtitle, 58)) {
+        bytes.addAll(_txt('$line\n'));
+      }
+      bytes.addAll(fontA);
+    }
+
+    if (config.address.isNotEmpty) {
+      for (final line in _wrapText(config.address, 42)) {
+        bytes.addAll(_txt('$line\n'));
+      }
+    }
+    if (config.vatNumber.isNotEmpty) bytes.addAll(_txt('${config.vatNumber}\n'));
+    if (config.phone.isNotEmpty) bytes.addAll(_txt('${config.phone}\n'));
+
+    bytes.addAll([
+      ..._txt('\n'),
+      ...boldOn,
+      ..._txt('DOCUMENTO COMMERCIALE\n'),
+      ...boldOff,
+      ..._txt('di vendita o prestazione\n\n'),
+    ]);
+
+    // 3. Intestazione tabella 3 colonne: DESCRIZIONE (26) | IVA (10) | Prezzo(€) (12) = 48
+    bytes.addAll([
       ...alignLeft,
-      ..._txt(_row('Doc. N. $docNumber', dtStr)),
-      ..._txt(_divider('-')),
+      ..._txt('DESCRIZIONE                  IVA      Prezzo(EUR)\n\n'),
     ]);
 
     double subtotal = 0;
-    final Map<int, double> vatBreakdown = {};
+    double totalVat = 0;
 
     for (final it in items) {
       subtotal += it.total;
       final net = it.total / (1 + it.vatRate / 100.0);
-      final vat = it.total - net;
-      vatBreakdown[it.vatRate] = (vatBreakdown[it.vatRate] ?? 0) + vat;
+      totalVat += (it.total - net);
 
-      final leftLabel = '${it.qty}x ${it.name} (IVA ${it.vatRate}%)';
-      final rightPrice = it.total.toStringAsFixed(2);
-      bytes.addAll(_txt(_row(leftLabel, rightPrice)));
+      final prefix = it.qty > 1 ? '${it.qty}x ' : '';
+      final descLines = _wrapText('$prefix${it.name}', 25);
+      final vatStr = '${it.vatRate},00%';
+      final priceStr = _fmtEur(it.total);
+
+      for (int i = 0; i < descLines.length; i++) {
+        final descCol = descLines[i].padRight(26);
+        if (i == descLines.length - 1) {
+          final vatCol = vatStr.padLeft(8).padRight(10);
+          final priceCol = priceStr.padLeft(12);
+          bytes.addAll(_txt('$descCol$vatCol$priceCol\n'));
+        } else {
+          bytes.addAll(_txt('$descCol\n'));
+        }
+      }
+    }
+
+    if (discountAmount > 0) {
+      bytes.addAll(_txt(_row('BUONO / SCONTO', '-${_fmtEur(discountAmount)}')));
     }
 
     final finalTotal = (subtotal - discountAmount).clamp(0.0, double.infinity);
+    final paid = (tenderedAmount != null && tenderedAmount >= finalTotal) ? tenderedAmount : finalTotal;
+    final change = (paid - finalTotal).clamp(0.0, double.infinity);
 
+    // 4. Blocco Totali a Doppia Altezza (sizeTall)
     bytes.addAll([
-      ..._txt(_divider('-')),
-      ..._txt(_row('SUBTOTALE', 'EUR ${subtotal.toStringAsFixed(2)}')),
-      if (discountAmount > 0)
-        ..._txt(_row('BUONO / SCONTO', '-EUR ${discountAmount.toStringAsFixed(2)}')),
+      ..._txt('\n'),
       ...boldOn,
       ...sizeTall,
-      ..._txt(_row('TOTALE', 'EUR ${finalTotal.toStringAsFixed(2)}', width: 48)),
-      ...sizeNormal,
+      ..._txt(_row('TOTALE COMPLESSIVO', _fmtEur(finalTotal))),
       ...boldOff,
-      ..._txt(_row('Pagamento:', paymentMethod)),
-      ..._txt(_divider('-')),
-      ..._txt('RIEPILOGO IVA:\n'),
+      ..._txt(_row('di cui IVA', _fmtEur(totalVat))),
+      ...sizeNormal,
+      ..._txt('\n'),
     ]);
 
-    vatBreakdown.forEach((rate, amount) {
-      bytes.addAll(_txt(_row('Aliquota IVA $rate%', 'EUR ${amount.toStringAsFixed(2)}')));
-    });
-
+    // 5. Dettaglio incasso e resto
+    final payLabel = paymentMethod.toLowerCase().contains('contant')
+        ? 'Pagamento contante'
+        : 'Pagamento $paymentMethod';
     bytes.addAll([
-      ..._txt(_divider('=')),
+      ..._txt(_row(payLabel, _fmtEur(paid))),
+      ..._txt(_row('Resto', _fmtEur(change))),
+      ..._txt(_row('Importo pagato', _fmtEur(finalTotal))),
+      ..._txt('\n'),
+    ]);
+
+    // 6. Blocco centrale data, numero documento e matricola RT
+    bytes.addAll([
+      ...alignCenter,
+      ..._txt('$dateOnly $timeOnly\n'),
+      ..._txt('DOCUMENTO N. $docFormatted\n\n'),
+      if (config.rtCode.isNotEmpty) ..._txt('${config.rtCode}\n\n'),
+      ..._txt('DETTAGLIO FORME di PAGAMENTO\n'),
+      ...alignLeft,
+      ..._txt(_row(paymentMethod.toLowerCase().contains('contant') ? 'Euro' : paymentMethod, _fmtEur(paid))),
+      ..._txt('\n'),
+    ]);
+
+    // 7. Metadati punto vendita a 2 colonne + operatore/cliente
+    bytes.addAll([
+      ..._txt(_twoCols('Negozio: ${config.storeCode}', 'Cassa: ${config.registerNumber}')),
+      ..._txt(_twoCols('Data: $dateShort', 'Ora: $timeOnly')),
+      ..._txt('Scontrino: ${2074260 + docNumber}\n'),
+      if (config.sellerName.isNotEmpty) ...[
+        ..._txt('Venditore:\n'),
+        ..._txt('${config.sellerName}\n'),
+      ],
+      if (config.cashierName.isNotEmpty) ..._txt('Cassiere: ${config.cashierName}\n'),
+      if (config.customerName.isNotEmpty) ..._txt('Cliente: ${config.customerName}\n'),
+      ..._txt('\n'),
+    ]);
+
+    // 8. Footer + Barcode Code128
+    bytes.addAll([
       ...alignCenter,
       if (config.returnPolicy.isNotEmpty) ..._txt('${config.returnPolicy}\n\n'),
-      if (config.footerNotes.isNotEmpty) ..._txt('${config.footerNotes}\n'),
+      if (config.footerNotes.isNotEmpty) ..._txt('${config.footerNotes}\n\n'),
+      ...alignLeft,
+      ..._txt('NUMERO CASSA    999\n\n'),
+      ...alignCenter,
+      ..._barcode128('T11F1IVN1141117J1GG4C1XG0'),
       ...cutPaper,
     ]);
 

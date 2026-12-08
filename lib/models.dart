@@ -67,11 +67,11 @@ class OrderItem {
 class KitchenOrder {
   String id;
   String tableOrCustomer;
-  String pickupTime; // es. "20:30" o vuoto se immediato
+  String pickupTime;
   bool isPreorder;
   String generalNote;
   DateTime createdAt;
-  String status; // 'active', 'cancelled'
+  String status;
   List<OrderItem> items;
 
   KitchenOrder({
@@ -114,7 +114,7 @@ class ReceiptItem {
   String name;
   int qty;
   double unitPrice;
-  int vatRate; // 4, 5, 10, 22
+  int vatRate;
 
   ReceiptItem({
     required this.name,
@@ -142,45 +142,73 @@ class ReceiptItem {
 
 class ReceiptConfig {
   String businessName;
+  String legalSubtitle;
   String address;
   String vatNumber;
   String phone;
   String logoBase64;
   int docNumber;
+  String rtCode;
+  String storeCode;
+  String registerNumber;
+  String sellerName;
+  String cashierName;
+  String customerName;
   String returnPolicy;
   String footerNotes;
 
   ReceiptConfig({
     this.businessName = 'LA MIA ATTIVITA SRL',
+    this.legalSubtitle = '',
     this.address = 'Via Roma 1, 29017 Fiorenzuola d\'Arda (PC)',
     this.vatNumber = 'P.IVA 01234567890',
-    this.phone = 'Tel: 0523 000000',
+    this.phone = 'Tel. : 0523.000000',
     this.logoBase64 = '',
     this.docNumber = 1,
-    this.returnPolicy = 'Reso consentito entro 14 giorni con documento integro.',
-    this.footerNotes = 'Documento gestionale non valido ai fini fiscali RT.\nGrazie per la preferenza!',
+    this.rtCode = 'RT 99IEC019618',
+    this.storeCode = '9455',
+    this.registerNumber = '2',
+    this.sellerName = '',
+    this.cashierName = '',
+    this.customerName = '',
+    this.returnPolicy = '',
+    this.footerNotes = 'Grazie per la preferenza!',
   });
 
   Map<String, dynamic> toJson() => {
         'businessName': businessName,
+        'legalSubtitle': legalSubtitle,
         'address': address,
         'vatNumber': vatNumber,
         'phone': phone,
         'logoBase64': logoBase64,
         'docNumber': docNumber,
+        'rtCode': rtCode,
+        'storeCode': storeCode,
+        'registerNumber': registerNumber,
+        'sellerName': sellerName,
+        'cashierName': cashierName,
+        'customerName': customerName,
         'returnPolicy': returnPolicy,
         'footerNotes': footerNotes,
       };
 
   factory ReceiptConfig.fromJson(Map<String, dynamic> j) => ReceiptConfig(
         businessName: j['businessName'] ?? 'LA MIA ATTIVITA SRL',
+        legalSubtitle: j['legalSubtitle'] ?? '',
         address: j['address'] ?? '',
         vatNumber: j['vatNumber'] ?? '',
         phone: j['phone'] ?? '',
         logoBase64: j['logoBase64'] ?? '',
         docNumber: j['docNumber'] ?? 1,
+        rtCode: j['rtCode'] ?? 'RT 99IEC019618',
+        storeCode: j['storeCode'] ?? '9455',
+        registerNumber: j['registerNumber'] ?? '2',
+        sellerName: j['sellerName'] ?? '',
+        cashierName: j['cashierName'] ?? '',
+        customerName: j['customerName'] ?? '',
         returnPolicy: j['returnPolicy'] ?? '',
-        footerNotes: j['footerNotes'] ?? '',
+        footerNotes: j['footerNotes'] ?? 'Grazie per la preferenza!',
       );
 
   String encode() => jsonEncode(toJson());
