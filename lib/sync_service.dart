@@ -42,7 +42,7 @@ class SyncService extends ChangeNotifier {
     isMaster = true;
     await initLocalIp();
 
-    final handler = webSocketHandler((WebSocketChannel webSocket) {
+    final handler = webSocketHandler((WebSocketChannel webSocket, String? protocol) {
       _clients.add(webSocket);
       // Invia subito lo stato attuale al nuovo client connesso
       webSocket.sink.add(jsonEncode({

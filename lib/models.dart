@@ -119,7 +119,7 @@ class ReceiptItem {
   ReceiptItem({
     required this.name,
     this.qty = 1,
-    required this.unitPrice = 0.0,
+    this.unitPrice = 0.0,
     this.vatRate = 22,
   });
 
