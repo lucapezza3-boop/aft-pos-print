@@ -23,6 +23,16 @@ jobs:
           name: AFT-Pos-Print-Android-APK
           path: build/app/outputs/flutter-apk/app-release.apk
 
+      - name: Publish Public APK Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: AFT Pos-Print Latest
+          files: build/app/outputs/flutter-apk/app-release.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+
   build-windows:
     runs-on: windows-latest
     steps:
