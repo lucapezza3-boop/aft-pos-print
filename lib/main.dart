@@ -974,16 +974,14 @@ class _LabelsTabState extends State<LabelsTab> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           DropTarget(
-          onEnter: (details) => setState(() => _isDragging = true),
-          onLeave: () => setState(() => _isDragging = false),
-          onDrop: (details) async {
+          onDragEntered: (details) => setState(() => _isDragging = true),
+          onDragExited: (details) => setState(() => _isDragging = false),
+          onDragDone: (details) async {
             setState(() => _isDragging = false);
-            for (final item in details.items) {
-              if (item is DropFileItem) {
-                final bytes = await item.file.readAsBytes();
-                await _processFile(item.localPath ?? item.name, bytes);
-                break;
-              }
+            if (details.files.isNotEmpty) {
+              final file = details.files.first;
+              final bytes = await file.readAsBytes();
+              await _processFile(file.path, bytes);
             }
           },
           child: InkWell(
