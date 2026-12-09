@@ -80,8 +80,9 @@ class _PosAdminScreenState extends State<PosAdminScreen> with SingleTickerProvid
     _pinCtrl = TextEditingController(text: widget.config.adminPin);
     _coverCtrl = TextEditingController(text: widget.config.coverChargePrice.toStringAsFixed(2));
     _selectedRoomId = widget.config.rooms.isNotEmpty ? widget.config.rooms.first.id : '';
-    final todayIdx = (DateTime.now().weekday - 1).clamp(0, 6);
-    _selectedLunchDay = PosConfig.weekDays[todayIdx];
+    _selectedLunchDay = (!widget.config.autoLunchDay && PosConfig.weekDays.contains(widget.config.manualLunchDay))
+        ? widget.config.manualLunchDay
+        : PosConfig.weekDays[(DateTime.now().weekday - 1).clamp(0, 6)];
   }
 
   void _commit() {
