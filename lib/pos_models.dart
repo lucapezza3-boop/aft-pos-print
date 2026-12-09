@@ -113,6 +113,7 @@ class TableOrderLine {
   double price;
   int vatRate;
   String department;
+  int course;
   int qty;
   int sentQty;
   String note;
@@ -124,6 +125,7 @@ class TableOrderLine {
     required this.price,
     this.vatRate = 10,
     this.department = 'cucina',
+    this.course = 1,
     this.qty = 1,
     this.sentQty = 0,
     this.note = '',
@@ -139,6 +141,7 @@ class TableOrderLine {
         'price': price,
         'vatRate': vatRate,
         'department': department,
+        'course': course,
         'qty': qty,
         'sentQty': sentQty,
         'note': note,
@@ -151,6 +154,7 @@ class TableOrderLine {
         price: (j['price'] as num?)?.toDouble() ?? 0.0,
         vatRate: j['vatRate'] ?? 10,
         department: j['department'] ?? 'cucina',
+        course: j['course'] ?? 1,
         qty: j['qty'] ?? 1,
         sentQty: j['sentQty'] ?? 0,
         note: j['note'] ?? '',
