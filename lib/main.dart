@@ -9,6 +9,8 @@ import 'package:printing/printing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'escpos_service.dart';
 import 'models.dart';
+import 'orders_tab.dart';
+import 'pos_models.dart';
 import 'sync_service.dart';
 
 void main() {
@@ -53,6 +55,7 @@ class _MainShellState extends State<MainShell> {
   ];
 
   ReceiptConfig _receiptConfig = ReceiptConfig();
+  PosConfig _posConfig = PosConfig.defaults();
   List<KitchenOrder> _orders = [];
 
   @override
@@ -77,6 +80,10 @@ class _MainShellState extends State<MainShell> {
     if (rStr != null) {
       _receiptConfig = ReceiptConfig.decode(rStr);
     }
+    final posStr = prefs.getString('pos_config');
+    if (posStr != null) {
+      _posConfig = PosConfig.decode(posStr);
+    }
     final oStr = prefs.getString('orders');
     if (oStr != null) {
       _orders = (jsonDecode(oStr) as List)
@@ -99,6 +106,56 @@ class _MainShellState extends State<MainShell> {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('printers', jsonEncode(_printers.map((e) => e.toJson()).toList()));
     setState(() {});
+  }
+
+  Future<void> _savePosConfig() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('pos_config', _posConfig.encode());
+    setState(() {});
+  }
+
+  Future<bool> _verifyAdminPin() async {
+    final ctrl = TextEditingController();
+    bool ok = false;
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Accesso Protetto (PIN Admin)'),
+        content: TextField(
+          controller: ctrl,
+          obscureText: true,
+          keyboardType: TextInputType.number,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Inserisci Codice PIN Admin',
+            border: OutlineInputBorder(),
+          ),
+          onSubmitted: (_) {
+            if (ctrl.text.trim() == _posConfig.adminPin) {
+              ok = true;
+              Navigator.pop(ctx);
+            } else {
+              _showMsg('Codice PIN non valido!', error: true);
+            }
+          },
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
+          FilledButton(
+            onPressed: () {
+              if (ctrl.text.trim() == _posConfig.adminPin) {
+                ok = true;
+                Navigator.pop(ctx);
+              } else {
+                _showMsg('Codice PIN non valido!', error: true);
+              }
+            },
+            child: const Text('Sblocca'),
+          ),
+        ],
+      ),
+    );
+    return ok;
   }
 
   Future<void> _saveReceiptConfig() async {
@@ -143,6 +200,12 @@ class _MainShellState extends State<MainShell> {
           _saveOrders();
         },
         onNotify: _showMsg,
+        posConfig: _posConfig,
+        onPosConfigChanged: (cfg) {
+          _posConfig = cfg;
+          _savePosConfig();
+        },
+        onVerifyAdminPin: _verifyAdminPin,
       ),
       ReceiptsTab(
         config: _receiptConfig,
@@ -196,7 +259,14 @@ class _MainShellState extends State<MainShell> {
       body: pages[_tabIndex],
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tabIndex,
-        onDestinationSelected: (i) => setState(() => _tabIndex = i),
+        onDestinationSelected: (i) async {
+          if (i == _tabIndex) return;
+          if (i > 0) {
+            final ok = await _verifyAdminPin();
+            if (!ok) return;
+          }
+          setState(() => _tabIndex = i);
+        },
         destinations: const [
           NavigationDestination(icon: Icon(Icons.restaurant_menu), label: 'Comande'),
           NavigationDestination(icon: Icon(Icons.receipt_long), label: 'Scontrini'),
@@ -211,354 +281,6 @@ class _MainShellState extends State<MainShell> {
 // ============================================================================
 // 1. TAB COMANDE BAR / PIZZERIA / CUCINA (MULTI-STAMPANTE + PRENOTI + SYNC)
 // ============================================================================
-class OrdersTab extends StatefulWidget {
-  final List<KitchenOrder> orders;
-  final List<PrinterDevice> printers;
-  final PrinterDevice Function(String role) getPrinterByRole;
-  final Function(List<KitchenOrder>) onOrdersUpdated;
-  final Function(String, {bool error}) onNotify;
-
-  const OrdersTab({
-    super.key,
-    required this.orders,
-    required this.printers,
-    required this.getPrinterByRole,
-    required this.onOrdersUpdated,
-    required this.onNotify,
-  });
-
-  @override
-  State<OrdersTab> createState() => _OrdersTabState();
-}
-
-class _OrdersTabState extends State<OrdersTab> {
-  void _openOrderEditor([KitchenOrder? existing]) {
-    final tableCtrl = TextEditingController(text: existing?.tableOrCustomer ?? '');
-    final timeCtrl = TextEditingController(text: existing?.pickupTime ?? '');
-    final noteCtrl = TextEditingController(text: existing?.generalNote ?? '');
-    bool isPreorder = existing?.isPreorder ?? false;
-    List<OrderItem> items = existing != null
-        ? existing.items
-            .map((e) => OrderItem(id: e.id, name: e.name, qty: e.qty, department: e.department, note: e.note))
-            .toList()
-        : [];
-
-    final itemNameCtrl = TextEditingController();
-    final itemNoteCtrl = TextEditingController();
-    int itemQty = 1;
-    String itemDept = 'pizzeria';
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => Padding(
-          padding: EdgeInsets.only(
-            left: 16,
-            right: 16,
-            top: 16,
-            bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
-          ),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  existing == null ? 'Nuova Comanda / Prenoto' : 'Modifica Comanda',
-                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      flex: 2,
-                      child: TextField(
-                        controller: tableCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Tavolo o Nome Cliente *',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: timeCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Ora (es. 20:30)',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Segna come PRENOTO (Asporto / Orario programmato)'),
-                  value: isPreorder,
-                  onChanged: (v) => setModalState(() => isPreorder = v),
-                ),
-                TextField(
-                  controller: noteCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Note generali comanda (es. Allergie, posate, ecc.)',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const Divider(height: 24),
-                const Text('Aggiungi Articolo / Piatto', style: TextStyle(fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      flex: 3,
-                      child: TextField(
-                        controller: itemNameCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Prodotto (es. Margherita, Cola)',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    DropdownButton<String>(
-                      value: itemDept,
-                      items: const [
-                        DropdownMenuItem(value: 'bar', child: Text('Bar/Bibite')),
-                        DropdownMenuItem(value: 'pizzeria', child: Text('Pizzeria')),
-                        DropdownMenuItem(value: 'cucina', child: Text('Cucina')),
-                      ],
-                      onChanged: (v) => setModalState(() => itemDept = v!),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    IconButton(
-                      onPressed: () => setModalState(() => itemQty = (itemQty > 1) ? itemQty - 1 : 1),
-                      icon: const Icon(Icons.remove_circle_outline),
-                    ),
-                    Text('$itemQty', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                    IconButton(
-                      onPressed: () => setModalState(() => itemQty++),
-                      icon: const Icon(Icons.add_circle_outline),
-                    ),
-                    Expanded(
-                      child: TextField(
-                        controller: itemNoteCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Nota piatto (es. senza cipolla)',
-                          isDense: true,
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton.icon(
-                      onPressed: () {
-                        if (itemNameCtrl.text.trim().isEmpty) return;
-                        setModalState(() {
-                          items.add(OrderItem(
-                            id: DateTime.now().microsecondsSinceEpoch.toString(),
-                            name: itemNameCtrl.text.trim(),
-                            qty: itemQty,
-                            department: itemDept,
-                            note: itemNoteCtrl.text.trim(),
-                          ));
-                          itemNameCtrl.clear();
-                          itemNoteCtrl.clear();
-                          itemQty = 1;
-                        });
-                      },
-                      icon: const Icon(Icons.add),
-                      label: const Text('Aggiungi'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                ...items.map((it) => ListTile(
-                      dense: true,
-                      title: Text('${it.qty}x ${it.name} [${it.department.toUpperCase()}]'),
-                      subtitle: it.note.isNotEmpty ? Text('Nota: ${it.note}') : null,
-                      trailing: IconButton(
-                        icon: const Icon(Icons.delete, color: Colors.red),
-                        onPressed: () => setModalState(() => items.remove(it)),
-                      ),
-                    )),
-                const SizedBox(height: 16),
-                FilledButton.icon(
-                  onPressed: () async {
-                    if (tableCtrl.text.trim().isEmpty || items.isEmpty) {
-                      widget.onNotify('Inserisci Tavolo/Cliente e almeno un articolo', error: true);
-                      return;
-                    }
-                    final order = KitchenOrder(
-                      id: existing?.id ?? DateTime.now().millisecondsSinceEpoch.toString(),
-                      tableOrCustomer: tableCtrl.text.trim(),
-                      pickupTime: timeCtrl.text.trim(),
-                      isPreorder: isPreorder,
-                      generalNote: noteCtrl.text.trim(),
-                      createdAt: existing?.createdAt ?? DateTime.now(),
-                      items: items,
-                    );
-
-                    final updated = List<KitchenOrder>.from(widget.orders);
-                    if (existing != null) {
-                      final idx = updated.indexWhere((o) => o.id == existing.id);
-                      if (idx != -1) updated[idx] = order;
-                    } else {
-                      updated.insert(0, order);
-                    }
-                    widget.onOrdersUpdated(updated);
-                    Navigator.pop(ctx);
-                    await _dispatchPrintByDepartment(order, isUpdate: existing != null);
-                  },
-                  icon: const Icon(Icons.print),
-                  label: Text(existing == null ? 'Salva e Stampa ai Reparti' : 'Salva Modifica e Ristampa'),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _dispatchPrintByDepartment(
-    KitchenOrder order, {
-    bool isCancellation = false,
-    bool isUpdate = false,
-  }) async {
-    final depts = {'bar': 'BAR / BIBITE', 'pizzeria': 'PIZZERIA', 'cucina': 'CUCINA'};
-    int sentCount = 0;
-
-    for (final entry in depts.entries) {
-      final deptItems = order.items.where((i) => i.department == entry.key).toList();
-      if (deptItems.isNotEmpty) {
-        final printer = widget.getPrinterByRole(entry.key);
-        try {
-          await EscPosService.printKitchenTicket(
-            printer: printer,
-            order: order,
-            deptItems: deptItems,
-            deptTitle: entry.value,
-            isCancellation: isCancellation,
-            isUpdate: isUpdate,
-          );
-          sentCount++;
-        } catch (e) {
-          widget.onNotify('Errore stampa ${entry.value} (${printer.ip}): $e', error: true);
-        }
-      }
-    }
-    if (sentCount > 0) {
-      widget.onNotify(isCancellation
-          ? 'Annullamento inviato a $sentCount reparti'
-          : 'Comanda inviata a $sentCount reparti');
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _openOrderEditor(),
-        icon: const Icon(Icons.add),
-        label: const Text('Nuova Comanda / Prenoto'),
-      ),
-      body: widget.orders.isEmpty
-          ? const Center(child: Text('Nessuna comanda attiva.\nTocca + per inserire un ordine o un prenoto.', textAlign: TextAlign.center))
-          : ListView.builder(
-              padding: const EdgeInsets.fromLTRB(12, 12, 12, 80),
-              itemCount: widget.orders.length,
-              itemBuilder: (_, i) {
-                final o = widget.orders[i];
-                final cancelled = o.status == 'cancelled';
-                return Card(
-                  color: cancelled ? Colors.red.shade50 : null,
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                '${o.tableOrCustomer} ${o.pickupTime.isNotEmpty ? "• Ore ${o.pickupTime}" : ""}',
-                                style: TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.bold,
-                                  decoration: cancelled ? TextDecoration.lineThrough : null,
-                                ),
-                              ),
-                            ),
-                            if (o.isPreorder)
-                              const Chip(label: Text('PRENOTO', style: TextStyle(fontSize: 11))),
-                            if (cancelled)
-                              const Chip(
-                                backgroundColor: Colors.red,
-                                label: Text('ANNULLATA', style: TextStyle(color: Colors.white, fontSize: 11)),
-                              ),
-                          ],
-                        ),
-                        if (o.generalNote.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 4),
-                            child: Text('Note: ${o.generalNote}', style: const TextStyle(fontStyle: FontStyle.italic)),
-                          ),
-                        const Divider(),
-                        ...o.items.map((it) => Text(
-                              '• ${it.qty}x ${it.name} (${it.department.toUpperCase()}) ${it.note.isNotEmpty ? "- [${it.note}]" : ""}',
-                            )),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 8,
-                          children: [
-                            OutlinedButton.icon(
-                              onPressed: () => _openOrderEditor(o),
-                              icon: const Icon(Icons.edit, size: 16),
-                              label: const Text('Modifica / Note'),
-                            ),
-                            OutlinedButton.icon(
-                              onPressed: () => _dispatchPrintByDepartment(o),
-                              icon: const Icon(Icons.print, size: 16),
-                              label: const Text('Ristampa'),
-                            ),
-                            if (!cancelled)
-                              OutlinedButton.icon(
-                                style: OutlinedButton.styleFrom(foregroundColor: Colors.orange.shade800),
-                                onPressed: () async {
-                                  o.status = 'cancelled';
-                                  widget.onOrdersUpdated(widget.orders);
-                                  await _dispatchPrintByDepartment(o, isCancellation: true);
-                                },
-                                icon: const Icon(Icons.cancel, size: 16),
-                                label: const Text('Annulla e Avvisa Reparti'),
-                              ),
-                            IconButton(
-                              tooltip: 'Elimina dalla lista',
-                              icon: const Icon(Icons.delete_outline, color: Colors.red),
-                              onPressed: () {
-                                final updated = List<KitchenOrder>.from(widget.orders)..removeAt(i);
-                                widget.onOrdersUpdated(updated);
-                              },
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
-    );
-  }
-}
-
 // ============================================================================
 // 2. TAB SCONTRINI PERSONALIZZABILI (LOGO, P.IVA, IVA VARIABILE, BUONI, RESI)
 // ============================================================================

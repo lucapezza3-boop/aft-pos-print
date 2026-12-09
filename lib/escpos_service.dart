@@ -430,4 +430,103 @@ class EscPosService {
 
     await sendBytes(printer.ip, printer.port, bytes);
   }
+
+  /// Stampa Nota Libera Istantanea in reparto (senza articoli obbligatori)
+  static Future<void> printStandaloneNote({
+    required PrinterDevice printer,
+    required String deptTitle,
+    required String tableOrCustomer,
+    required String noteText,
+    String waiterName = "",
+  }) async {
+    if (noteText.trim().isEmpty) return;
+    final nowStr = DateFormat("dd/MM/yyyy HH:mm").format(DateTime.now());
+    final bytes = <int>[
+      ...init,
+      ...alignCenter,
+      ...boldOn,
+      ...sizeDouble,
+      ..._txt("** NOTA RAPIDA **\n"),
+      ..._txt("${deptTitle.toUpperCase()}\n"),
+      ...sizeNormal,
+      ..._txt(_divider("=")),
+      ...alignLeft,
+      ...sizeTall,
+      ..._txt("TAVOLO / CLIENTE: $tableOrCustomer\n"),
+      ...sizeNormal,
+      ...boldOff,
+      if (waiterName.isNotEmpty) ..._txt("Cameriere: $waiterName\n"),
+      ..._txt("Ora: $nowStr\n"),
+      ..._txt(_divider("-")),
+      ...boldOn,
+      ...sizeTall,
+      ..._txt("${noteText.trim()}\n"),
+      ...sizeNormal,
+      ...boldOff,
+      ..._txt(_divider("=")),
+      ...beep,
+      ...cutPaper,
+    ];
+    await sendBytes(printer.ip, printer.port, bytes);
+  }
+
+  /// Stampa Preconto Tavolo (riepilogo non fiscale con coperti e totale)
+  static Future<void> printPreconto({
+    required PrinterDevice printer,
+    required String restaurantName,
+    required String tableName,
+    required String roomName,
+    required int covers,
+    required double coverPrice,
+    required List<Map<String, dynamic>> lines,
+    String waiterName = "",
+  }) async {
+    final nowStr = DateFormat("dd/MM/yyyy HH:mm").format(DateTime.now());
+    final bytes = <int>[
+      ...init,
+      ...alignCenter,
+      ...boldOn,
+      ...sizeTall,
+      ..._txt("$restaurantName\n"),
+      ...sizeNormal,
+      ..._txt("PRECONTO - NON FISCALE\n\n"),
+      ...boldOff,
+      ...alignLeft,
+      ..._txt(_row("Tavolo: $tableName ($roomName)", "Coperti: $covers")),
+      if (waiterName.isNotEmpty) ..._txt("Operatore: $waiterName\n"),
+      ..._txt("Data/Ora: $nowStr\n\n"),
+      ..._txt("Q.TA DESCRIZIONE                     IMPORTO\n"),
+      ..._txt(_divider("-")),
+    ];
+
+    double grandTotal = 0;
+    if (covers > 0 && coverPrice > 0) {
+      final cTot = covers * coverPrice;
+      grandTotal += cTot;
+      bytes.addAll(_txt(_row("${covers}x Coperto", _fmtEur(cTot))));
+    }
+
+    for (final l in lines) {
+      final qty = l["qty"] as int;
+      final name = l["name"] as String;
+      final tot = (l["total"] as num).toDouble();
+      grandTotal += tot;
+      bytes.addAll(_txt(_row("${qty}x$name", _fmtEur(tot))));
+    }
+
+    bytes.addAll([
+      ..._txt(_divider("-")),
+      ...boldOn,
+      ...sizeTall,
+      ..._txt(_row("TOTALE PRECONTO", "EUR ${_fmtEur(grandTotal)}")),
+      ...sizeNormal,
+      ...boldOff,
+      ..._txt("\n"),
+      ...alignCenter,
+      ..._txt("Documento pro-forma non valido ai fini fiscali\n"),
+      ...cutPaper,
+    ]);
+
+    await sendBytes(printer.ip, printer.port, bytes);
+  }
 }
