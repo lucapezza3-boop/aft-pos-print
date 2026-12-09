@@ -116,6 +116,7 @@ class TableOrderLine {
   int course;
   int qty;
   int sentQty;
+  bool silentRegistered;
   String note;
 
   TableOrderLine({
@@ -128,11 +129,12 @@ class TableOrderLine {
     this.course = 1,
     this.qty = 1,
     this.sentQty = 0,
+    this.silentRegistered = false,
     this.note = '',
   });
 
   double get total => price * qty;
-  int get unsentQty => (qty - sentQty).clamp(0, 999);
+  int get unsentQty => silentRegistered ? 0 : (qty - sentQty).clamp(0, 999);
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -144,6 +146,7 @@ class TableOrderLine {
         'course': course,
         'qty': qty,
         'sentQty': sentQty,
+        'silentRegistered': silentRegistered,
         'note': note,
       };
 
@@ -157,6 +160,7 @@ class TableOrderLine {
         course: j['course'] ?? 1,
         qty: j['qty'] ?? 1,
         sentQty: j['sentQty'] ?? 0,
+        silentRegistered: j['silentRegistered'] ?? false,
         note: j['note'] ?? '',
       );
 }

@@ -200,46 +200,69 @@ class _MainShellState extends State<MainShell> {
 
   @override
   Widget build(BuildContext context) {
-    final pages = [
-      OrdersTab(
-        orders: _orders,
-        printers: _printers,
-        getPrinterByRole: _getPrinterByRole,
-        onOrdersUpdated: (list) {
-          _orders = list;
-          _saveOrders();
-        },
-        onNotify: _showMsg,
-        posConfig: _posConfig,
-        onPosConfigChanged: (cfg) {
-          _posConfig = cfg;
-          _savePosConfig();
-        },
-        onVerifyAdminPin: _verifyAdminPin,
+    final tabEntries = <({Widget page, NavigationDestination dest, bool isExtra})>[
+      (
+        page: OrdersTab(
+          orders: _orders,
+          printers: _printers,
+          getPrinterByRole: _getPrinterByRole,
+          onOrdersUpdated: (list) {
+            _orders = list;
+            _saveOrders();
+          },
+          onNotify: _showMsg,
+          posConfig: _posConfig,
+          onPosConfigChanged: (cfg) {
+            setState(() {
+              _posConfig = cfg;
+            });
+            _savePosConfig();
+          },
+          onVerifyAdminPin: _verifyAdminPin,
+        ),
+        dest: const NavigationDestination(icon: Icon(Icons.restaurant_menu), label: 'Comande'),
+        isExtra: false,
       ),
-      ReceiptsTab(
-        config: _receiptConfig,
-        printer: _getPrinterByRole('default'),
-        onConfigChanged: (cfg) {
-          _receiptConfig = cfg;
-          _saveReceiptConfig();
-        },
-        onNotify: _showMsg,
-      ),
-      LabelsTab(
-        printer: _getPrinterByRole('default'),
-        onNotify: _showMsg,
-      ),
-      SettingsTab(
-        printers: _printers,
-        sync: _sync,
-        onPrintersChanged: (list) {
-          _printers = list;
-          _savePrinters();
-        },
-        onNotify: _showMsg,
-      ),
+      if (_posConfig.showReceiptsTab)
+        (
+          page: ReceiptsTab(
+            config: _receiptConfig,
+            printer: _getPrinterByRole('default'),
+            onConfigChanged: (cfg) {
+              _receiptConfig = cfg;
+              _saveReceiptConfig();
+            },
+            onNotify: _showMsg,
+          ),
+          dest: const NavigationDestination(icon: Icon(Icons.receipt_long), label: 'Scontrini'),
+          isExtra: true,
+        ),
+      if (_posConfig.showLabelsTab)
+        (
+          page: LabelsTab(
+            printer: _getPrinterByRole('default'),
+            onNotify: _showMsg,
+          ),
+          dest: const NavigationDestination(icon: Icon(Icons.qr_code_2), label: 'Etichette'),
+          isExtra: true,
+        ),
+      if (_posConfig.showSettingsTab)
+        (
+          page: SettingsTab(
+            printers: _printers,
+            sync: _sync,
+            onPrintersChanged: (list) {
+              _printers = list;
+              _savePrinters();
+            },
+            onNotify: _showMsg,
+          ),
+          dest: const NavigationDestination(icon: Icon(Icons.print), label: 'Stampanti & Rete'),
+          isExtra: true,
+        ),
     ];
+
+    final safeIndex = _tabIndex.clamp(0, tabEntries.length - 1);
 
     return Scaffold(
       appBar: AppBar(
@@ -292,34 +315,25 @@ class _MainShellState extends State<MainShell> {
           )
         ],
       ),
-      body: pages[_tabIndex],
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tabIndex,
-        onDestinationSelected: (i) async {
-          if (i == _tabIndex) return;
-          if (i > 0) {
-            final ok = await _verifyAdminPin();
-            if (!ok) return;
-          }
-          setState(() => _tabIndex = i);
-        },
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.restaurant_menu), label: 'Comande'),
-          NavigationDestination(icon: Icon(Icons.receipt_long), label: 'Scontrini'),
-          NavigationDestination(icon: Icon(Icons.qr_code_2), label: 'Etichette'),
-          NavigationDestination(icon: Icon(Icons.print), label: 'Stampanti & Rete'),
-        ],
-      ),
+      body: tabEntries[safeIndex].page,
+      bottomNavigationBar: tabEntries.length > 1
+          ? NavigationBar(
+              selectedIndex: safeIndex,
+              onDestinationSelected: (i) async {
+                if (i == safeIndex) return;
+                if (tabEntries[i].isExtra && _posConfig.requirePinForExtraTabs) {
+                  final ok = await _verifyAdminPin();
+                  if (!ok) return;
+                }
+                setState(() => _tabIndex = i);
+              },
+              destinations: tabEntries.map((e) => e.dest).toList(),
+            )
+          : null,
     );
   }
 }
 
-// ============================================================================
-// 1. TAB COMANDE BAR / PIZZERIA / CUCINA (MULTI-STAMPANTE + PRENOTI + SYNC)
-// ============================================================================
-// ============================================================================
-// 2. TAB SCONTRINI PERSONALIZZABILI (LOGO, P.IVA, IVA VARIABILE, BUONI, RESI)
-// ============================================================================
 class ReceiptsTab extends StatefulWidget {
   final ReceiptConfig config;
   final PrinterDevice printer;

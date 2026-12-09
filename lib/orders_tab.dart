@@ -286,6 +286,7 @@ class _OrdersTabState extends State<OrdersTab> {
     final idx = tab.lines.indexWhere((l) => l.productId == prod.id && l.note.isEmpty);
     if (idx >= 0) {
       tab.lines[idx].qty++;
+      tab.lines[idx].silentRegistered = false;
     } else {
       tab.lines.add(TableOrderLine(
         id: 'line_${DateTime.now().microsecondsSinceEpoch}',
@@ -352,7 +353,7 @@ class _OrdersTabState extends State<OrdersTab> {
                   style: TextStyle(fontSize: 13),
                 ),
               ),
-            if (hasBoth || course1AlreadySent)
+            if (hasCourse1Unsent || course1AlreadySent)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: FilledButton.icon(
@@ -379,7 +380,7 @@ class _OrdersTabState extends State<OrdersTab> {
                       : 'Ristampa 1ª Portata (già inviata)'),
                 ),
               ),
-            if (hasBoth || course2AlreadySent)
+            if (hasCourse2Unsent || course2AlreadySent)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: FilledButton.tonalIcon(
@@ -455,7 +456,7 @@ class _OrdersTabState extends State<OrdersTab> {
     // Se l'utente sceglie "Invia senza stampare": segna gli articoli non inviati come già gestiti senza stampare
     if (choice == 'silent') {
       for (final l in unsent) {
-        l.sentQty = l.qty;
+        l.silentRegistered = true;
       }
       _orderGeneralNoteCtrl.clear();
       await _saveOpenTables();
@@ -750,7 +751,7 @@ class _OrdersTabState extends State<OrdersTab> {
 
     final activeTab = _openTables[_selectedTableId];
     final isQuickBar = _selectedTableId == _quickBarId;
-    final currentCovers = isQuickBar ? 0 : (activeTab?.covers ?? 2);
+    final currentCovers = isQuickBar ? 0 : (_openTables[_selectedTableId]?.covers ?? 2);
     final coverCost = isQuickBar ? 0.0 : (currentCovers * widget.posConfig.coverChargePrice);
     final tableGrandTotal = (activeTab?.itemsTotal ?? 0.0) + (activeTab != null ? coverCost : 0.0);
 
@@ -956,8 +957,10 @@ class _OrdersTabState extends State<OrdersTab> {
                       IconButton(
                         icon: const Icon(Icons.remove_circle_outline),
                         onPressed: () {
-                          final tab = _getOrCreateActiveTab();
-                          if (tab.covers > 0) tab.covers--;
+                          setState(() {
+                            final tab = _getOrCreateActiveTab();
+                            if (tab.covers > 0) tab.covers--;
+                          });
                           _saveOpenTables();
                         },
                       ),
@@ -965,8 +968,10 @@ class _OrdersTabState extends State<OrdersTab> {
                       IconButton(
                         icon: const Icon(Icons.add_circle_outline),
                         onPressed: () {
-                          final tab = _getOrCreateActiveTab();
-                          tab.covers++;
+                          setState(() {
+                            final tab = _getOrCreateActiveTab();
+                            tab.covers++;
+                          });
                           _saveOpenTables();
                         },
                       ),
@@ -1185,7 +1190,7 @@ class _OrdersTabState extends State<OrdersTab> {
                               Text('${line.qty}x ', style: const TextStyle(fontWeight: FontWeight.bold)),
                               Expanded(
                                 child: Text(
-                                  '${line.name}$courseBadge${line.note.isNotEmpty ? " [${line.note}]" : ""}${line.unsentQty > 0 ? " (NUOVO: ${line.unsentQty})" : " [Inviato]"}',
+                                  '${line.name}$courseBadge${line.note.isNotEmpty ? " [${line.note}]" : ""}${line.unsentQty > 0 ? " (NUOVO: ${line.unsentQty})" : (line.sentQty > 0 ? " [Inviato]" : " [Registrato]")}',
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),
@@ -1690,6 +1695,7 @@ class _OrdersTabState extends State<OrdersTab> {
     final idx = tab.lines.indexWhere((l) => l.productId == prod.id && l.note.isEmpty);
     if (idx >= 0) {
       tab.lines[idx].qty++;
+      tab.lines[idx].silentRegistered = false;
     } else {
       tab.lines.add(TableOrderLine(
         id: 'ta_line_${DateTime.now().microsecondsSinceEpoch}',
@@ -1962,7 +1968,7 @@ class _OrdersTabState extends State<OrdersTab> {
                                     Text('${line.qty}x ', style: const TextStyle(fontWeight: FontWeight.bold)),
                                     Expanded(
                                       child: Text(
-                                        '${line.name}${line.note.isNotEmpty ? " [${line.note}]" : ""}${line.unsentQty > 0 ? " (NUOVO: ${line.unsentQty})" : " [Inviato]"}',
+                                        '${line.name}${line.note.isNotEmpty ? " [${line.note}]" : ""}${line.unsentQty > 0 ? " (NUOVO: ${line.unsentQty})" : (line.sentQty > 0 ? " [Inviato]" : " [Registrato]")}',
                                         overflow: TextOverflow.ellipsis,
                                       ),
                                     ),
