@@ -33,27 +33,34 @@ class OrdersTab extends StatefulWidget {
 }
 
 class _OrdersTabState extends State<OrdersTab> {
+  static const String _quickBarId = '__quick_bar__';
+
   int _modeIndex = 0; // 0 = Ristorante, 1 = Menu Pranzo, 2 = Asporto
   WaiterUser? _activeWaiter;
 
-  // Stato Ristorante
+  // Stato Ristorante (memorizzato tra le azioni)
   Map<String, OpenTableTab> _openTables = {};
-  String? _selectedTableId;
+  String _selectedTableId = _quickBarId;
   String _selectedCategory = 'Tutti';
-  final _quickNoteCtrl = TextEditingController();
+  final _orderGeneralNoteCtrl = TextEditingController();
+  final _quickStandaloneNoteCtrl = TextEditingController();
   String _quickNoteDept = 'cucina';
 
   // Stato Menù Pranzo
+  String? _lunchSelectedTableId;
+  late String _lunchDay;
   int _lunchCovers = 2;
-  String _lunchTable = 'Tavolo Pranzo 1';
-  final Map<String, int> _lunchQuantities = {};
-  final _lunchNoteCtrl = TextEditingController();
+  final Map<String, int> _lunchFormulaCounts = {};
+  final Map<String, int> _lunchDishCounts = {};
+  final Map<String, String> _lunchDishNotes = {};
+  final _lunchGeneralNoteCtrl = TextEditingController();
 
   // Stato Asporto
   final _takeawayCustomerCtrl = TextEditingController();
   final _takeawayTimeCtrl = TextEditingController();
   final _takeawayNoteCtrl = TextEditingController();
   final Map<String, int> _takeawayQuantities = {};
+  final Map<String, String> _takeawayItemNotes = {};
 
   @override
   void initState() {
@@ -61,10 +68,13 @@ class _OrdersTabState extends State<OrdersTab> {
     _loadOpenTables();
     if (widget.posConfig.tables.isNotEmpty) {
       _selectedTableId = widget.posConfig.tables.first.id;
+      _lunchSelectedTableId = widget.posConfig.tables.first.id;
     }
     if (widget.posConfig.waiters.isNotEmpty) {
       _activeWaiter = widget.posConfig.waiters.first;
     }
+    final todayIdx = (DateTime.now().weekday - 1).clamp(0, 6);
+    _lunchDay = PosConfig.weekDays[todayIdx];
   }
 
   Future<void> _loadOpenTables() async {
@@ -150,6 +160,21 @@ class _OrdersTabState extends State<OrdersTab> {
   }
 
   OpenTableTab _getOrCreateActiveTab() {
+    if (_selectedTableId == _quickBarId) {
+      return _openTables.putIfAbsent(
+        _quickBarId,
+        () => OpenTableTab(
+          tableId: _quickBarId,
+          tableName: 'Conto Veloce / Bar',
+          roomName: 'Banco',
+          covers: 0,
+          waiterName: _activeWaiter?.name ?? '',
+          openedAt: DateTime.now(),
+          lines: [],
+        ),
+      );
+    }
+
     final table = widget.posConfig.tables.firstWhere(
       (t) => t.id == _selectedTableId,
       orElse: () => RestaurantTable(id: 't_default', roomId: 'r1', name: 'Tavolo 1'),
@@ -192,12 +217,36 @@ class _OrdersTabState extends State<OrdersTab> {
     _saveOpenTables();
   }
 
+  Future<String?> _editNoteDialog(String title, String initialNote) async {
+    final ctrl = TextEditingController(text: initialNote);
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Nota: $title'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            hintText: 'Es. Ben cotto, senza cipolla, poco ghiaccio...',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text.trim()), child: const Text('Salva Nota')),
+        ],
+      ),
+    );
+  }
+
   Future<void> _sendUnsentTableItems() async {
-    if (_selectedTableId == null || !_openTables.containsKey(_selectedTableId)) return;
+    if (!_openTables.containsKey(_selectedTableId)) return;
     final tab = _openTables[_selectedTableId]!;
     final unsent = tab.lines.where((l) => l.unsentQty > 0).toList();
-    if (unsent.isEmpty) {
-      widget.onNotify('Nessuna nuova portata da inviare ai reparti.');
+    final genNote = _orderGeneralNoteCtrl.text.trim();
+
+    if (unsent.isEmpty && genNote.isEmpty) {
+      widget.onNotify('Nessuna nuova portata o nota da inviare ai reparti.');
       return;
     }
 
@@ -211,10 +260,17 @@ class _OrdersTabState extends State<OrdersTab> {
             ))
         .toList();
 
+    final headerNote = [
+      if (_activeWaiter != null) 'Cameriere: ${_activeWaiter!.name}',
+      if (genNote.isNotEmpty) 'NOTA COMANDA: $genNote',
+    ].join(' | ');
+
     final kOrder = KitchenOrder(
       id: DateTime.now().millisecondsSinceEpoch.toString(),
-      tableOrCustomer: '${tab.tableName} (${tab.roomName}) - Coperti: ${tab.covers}',
-      generalNote: _activeWaiter != null ? 'Cameriere: ${_activeWaiter!.name}' : '',
+      tableOrCustomer: _selectedTableId == _quickBarId
+          ? 'CONTO VELOCE / BAR'
+          : '${tab.tableName} (${tab.roomName}) - Coperti: ${tab.covers}',
+      generalNote: headerNote,
       createdAt: DateTime.now(),
       items: orderItems,
     );
@@ -234,6 +290,7 @@ class _OrdersTabState extends State<OrdersTab> {
       for (final l in unsent) {
         l.sentQty = l.qty;
       }
+      _orderGeneralNoteCtrl.clear();
       await _saveOpenTables();
       widget.onOrdersUpdated([kOrder, ...widget.orders]);
       widget.onNotify('Comanda inviata ai reparti!');
@@ -243,36 +300,56 @@ class _OrdersTabState extends State<OrdersTab> {
   }
 
   Future<void> _printTablePreconto() async {
-    if (_selectedTableId == null || !_openTables.containsKey(_selectedTableId)) {
-      widget.onNotify('Seleziona un tavolo aperto per il preconto.', error: true);
+    if (!_openTables.containsKey(_selectedTableId)) {
+      widget.onNotify('Nessun articolo presente nel conto attivo.', error: true);
       return;
     }
     final tab = _openTables[_selectedTableId]!;
+    final isQuick = _selectedTableId == _quickBarId;
     try {
       await EscPosService.printPreconto(
         printer: widget.getPrinterByRole('default'),
         restaurantName: widget.posConfig.restaurantName,
         tableName: tab.tableName,
         roomName: tab.roomName,
-        covers: tab.covers,
-        coverPrice: widget.posConfig.coverChargePrice,
+        covers: isQuick ? 0 : tab.covers,
+        coverPrice: isQuick ? 0.0 : widget.posConfig.coverChargePrice,
         lines: tab.lines
             .map((l) => {'qty': l.qty, 'name': l.name, 'total': l.total})
             .toList(),
         waiterName: _activeWaiter?.name ?? tab.waiterName,
       );
-      widget.onNotify('Preconto stampato per ${tab.tableName}!');
+      widget.onNotify('Preconto / Riepilogo stampato per ${tab.tableName}!');
     } catch (e) {
       widget.onNotify('Errore stampa preconto: $e', error: true);
     }
   }
 
-  Future<void> _closeAndClearTable() async {
-    if (_selectedTableId == null || !_openTables.containsKey(_selectedTableId)) return;
+  Future<void> _confirmAndCloseTable() async {
+    if (!_openTables.containsKey(_selectedTableId)) return;
     final name = _openTables[_selectedTableId]!.tableName;
-    _openTables.remove(_selectedTableId);
-    await _saveOpenTables();
-    widget.onNotify('Conto chiuso e tavolo $name liberato.');
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Conferma Chiusura Conto'),
+        content: Text('Sei sicuro di voler chiudere il tavolo "$name" e azzerare il conto?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annulla')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Sì, Chiudi Tavolo'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      _openTables.remove(_selectedTableId);
+      await _saveOpenTables();
+      widget.onNotify('Conto chiuso e "$name" liberato.');
+    }
   }
 
   @override
@@ -357,18 +434,19 @@ class _OrdersTabState extends State<OrdersTab> {
   }
 
   // ==========================================================================
-  // MODALITÀ 1: RISTORANTE (SINISTRA PREFERITI | CENTRO MENU+CONTO | DESTRA TAVOLI APERTI)
+  // MODALITÀ 1: RISTORANTE + CONTO VELOCE BANCO BAR
   // ==========================================================================
   Widget _buildRestaurantWorkspace() {
     final favorites = widget.posConfig.products.where((p) => p.isFavorite).toList();
-    final categories = ['Tutti', 'Antipasti', 'Primi', 'Secondi', 'Pizze', 'Dolci', 'Bibite', 'Caffetteria'];
+    final categories = ['Tutti', 'Antipasti', 'Primi', 'Secondi', 'Contorni', 'Pizze', 'Dolci', 'Bibite', 'Caffetteria'];
     final filteredProducts = _selectedCategory == 'Tutti'
         ? widget.posConfig.products
         : widget.posConfig.products.where((p) => p.category == _selectedCategory).toList();
 
-    final activeTab = _selectedTableId != null ? _openTables[_selectedTableId] : null;
-    final currentCovers = activeTab?.covers ?? 2;
-    final coverCost = currentCovers * widget.posConfig.coverChargePrice;
+    final activeTab = _openTables[_selectedTableId];
+    final isQuickBar = _selectedTableId == _quickBarId;
+    final currentCovers = isQuickBar ? 0 : (activeTab?.covers ?? 2);
+    final coverCost = isQuickBar ? 0.0 : (currentCovers * widget.posConfig.coverChargePrice);
     final tableGrandTotal = (activeTab?.itemsTotal ?? 0.0) + (activeTab != null ? coverCost : 0.0);
 
     return LayoutBuilder(
@@ -381,13 +459,13 @@ class _OrdersTabState extends State<OrdersTab> {
               children: [
                 const TabBar(tabs: [
                   Tab(text: 'Preferiti'),
-                  Tab(text: 'Menu & Tavolo'),
+                  Tab(text: 'Menu & Conto'),
                   Tab(text: 'Tavoli Aperti'),
                 ]),
                 Expanded(
                   child: TabBarView(children: [
                     _buildFavoritesSidebar(favorites),
-                    _buildCenterMenuAndOrder(categories, filteredProducts, activeTab, currentCovers, tableGrandTotal),
+                    _buildCenterMenuAndOrder(categories, filteredProducts, activeTab, currentCovers, tableGrandTotal, isQuickBar),
                     _buildOpenTablesSidebar(),
                   ]),
                 ),
@@ -399,17 +477,14 @@ class _OrdersTabState extends State<OrdersTab> {
         return Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // COLONNA SINISTRA: PREFERITI A PORTATA DI MANO
-            SizedBox(width: 210, child: _buildFavoritesSidebar(favorites)),
+            SizedBox(width: 205, child: _buildFavoritesSidebar(favorites)),
             const VerticalDivider(width: 1),
-            // COLONNA CENTRALE: SELETTORE TAVOLO, COPERTI, PRECONTO, FOTO PIATTI E CONTO ATTIVO
             Expanded(
               flex: 3,
-              child: _buildCenterMenuAndOrder(categories, filteredProducts, activeTab, currentCovers, tableGrandTotal),
+              child: _buildCenterMenuAndOrder(categories, filteredProducts, activeTab, currentCovers, tableGrandTotal, isQuickBar),
             ),
             const VerticalDivider(width: 1),
-            // COLONNA DESTRA: TAVOLI CON CONTO APERTO
-            SizedBox(width: 250, child: _buildOpenTablesSidebar()),
+            SizedBox(width: 245, child: _buildOpenTablesSidebar()),
           ],
         );
       },
@@ -423,6 +498,12 @@ class _OrdersTabState extends State<OrdersTab> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          FilledButton.tonalIcon(
+            onPressed: () => setState(() => _selectedTableId = _quickBarId),
+            icon: const Icon(Icons.local_cafe, size: 18),
+            label: const Text('Conto Veloce Bar', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+          const SizedBox(height: 10),
           const Row(
             children: [
               Icon(Icons.star, color: Colors.amber, size: 18),
@@ -441,7 +522,7 @@ class _OrdersTabState extends State<OrdersTab> {
                   child: ElevatedButton(
                     style: ElevatedButton.styleFrom(
                       alignment: Alignment.centerLeft,
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                     ),
                     onPressed: () => _addProductToTable(f),
                     child: Column(
@@ -467,10 +548,35 @@ class _OrdersTabState extends State<OrdersTab> {
     OpenTableTab? activeTab,
     int currentCovers,
     double tableGrandTotal,
+    bool isQuickBar,
   ) {
+    final tableItems = <DropdownMenuItem<String>>[
+      const DropdownMenuItem(
+        value: _quickBarId,
+        child: Row(
+          children: [
+            Icon(Icons.flash_on, size: 16, color: Colors.orange),
+            SizedBox(width: 4),
+            Text('Conto Veloce / Banco Bar', style: TextStyle(fontWeight: FontWeight.bold)),
+          ],
+        ),
+      ),
+      ...widget.posConfig.tables.map((t) {
+        final r = widget.posConfig.rooms.firstWhere(
+          (rm) => rm.id == t.roomId,
+          orElse: () => DiningRoom(id: '', name: ''),
+        );
+        return DropdownMenuItem(value: t.id, child: Text('${t.name} (${r.name})'));
+      }),
+    ];
+
+    final validValue = (_selectedTableId == _quickBarId || widget.posConfig.tables.any((t) => t.id == _selectedTableId))
+        ? _selectedTableId
+        : _quickBarId;
+
     return Column(
       children: [
-        // Barra Tavolo + Coperti + Preconto
+        // Barra Tavolo / Conto Veloce + Coperti + Preconto + Chiudi con conferma
         Container(
           padding: const EdgeInsets.all(10),
           color: Colors.white,
@@ -480,63 +586,59 @@ class _OrdersTabState extends State<OrdersTab> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               SizedBox(
-                width: 200,
+                width: 235,
                 child: DropdownButtonFormField<String>(
-                  value: widget.posConfig.tables.any((t) => t.id == _selectedTableId) ? _selectedTableId : null,
-                  decoration: const InputDecoration(labelText: 'Tavolo Selezionato', isDense: true, border: OutlineInputBorder()),
-                  items: widget.posConfig.tables.map((t) {
-                    final r = widget.posConfig.rooms.firstWhere(
-                      (rm) => rm.id == t.roomId,
-                      orElse: () => DiningRoom(id: '', name: ''),
-                    );
-                    return DropdownMenuItem(value: t.id, child: Text('${t.name} (${r.name})'));
-                  }).toList(),
-                  onChanged: (v) => setState(() => _selectedTableId = v),
+                  value: validValue,
+                  decoration: const InputDecoration(labelText: 'Tavolo o Conto Veloce', isDense: true, border: OutlineInputBorder()),
+                  items: tableItems,
+                  onChanged: (v) {
+                    if (v != null) setState(() => _selectedTableId = v);
+                  },
                 ),
               ),
-              // Controllo Coperti a portata di mano
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  border: Border.all(color: Colors.grey.shade400),
-                  borderRadius: BorderRadius.circular(8),
+              if (!isQuickBar)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: Colors.grey.shade400),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.people, size: 18),
+                      const SizedBox(width: 4),
+                      const Text('Coperti:', style: TextStyle(fontWeight: FontWeight.bold)),
+                      IconButton(
+                        icon: const Icon(Icons.remove_circle_outline),
+                        onPressed: () {
+                          final tab = _getOrCreateActiveTab();
+                          if (tab.covers > 0) tab.covers--;
+                          _saveOpenTables();
+                        },
+                      ),
+                      Text('$currentCovers', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                      IconButton(
+                        icon: const Icon(Icons.add_circle_outline),
+                        onPressed: () {
+                          final tab = _getOrCreateActiveTab();
+                          tab.covers++;
+                          _saveOpenTables();
+                        },
+                      ),
+                    ],
+                  ),
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.people, size: 18),
-                    const SizedBox(width: 4),
-                    const Text('Coperti:', style: TextStyle(fontWeight: FontWeight.bold)),
-                    IconButton(
-                      icon: const Icon(Icons.remove_circle_outline),
-                      onPressed: () {
-                        final tab = _getOrCreateActiveTab();
-                        if (tab.covers > 0) tab.covers--;
-                        _saveOpenTables();
-                      },
-                    ),
-                    Text('$currentCovers', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                    IconButton(
-                      icon: const Icon(Icons.add_circle_outline),
-                      onPressed: () {
-                        final tab = _getOrCreateActiveTab();
-                        tab.covers++;
-                        _saveOpenTables();
-                      },
-                    ),
-                  ],
-                ),
-              ),
               FilledButton.tonalIcon(
                 onPressed: _printTablePreconto,
                 icon: const Icon(Icons.receipt),
-                label: const Text('Stampa Preconto'),
+                label: Text(isQuickBar ? 'Stampa Conto Bar' : 'Stampa Preconto'),
               ),
               if (activeTab != null)
                 OutlinedButton.icon(
-                  onPressed: _closeAndClearTable,
-                  icon: const Icon(Icons.check_circle_outline, color: Colors.green),
-                  label: const Text('Libera Tavolo'),
+                  onPressed: _confirmAndCloseTable,
+                  icon: const Icon(Icons.check_circle_outline, color: Colors.red),
+                  label: Text(isQuickBar ? 'Azzera Conto Bar' : 'Chiudi Tavolo'),
                 ),
             ],
           ),
@@ -544,7 +646,7 @@ class _OrdersTabState extends State<OrdersTab> {
 
         // Filtri Categorie
         SizedBox(
-          height: 44,
+          height: 42,
           child: ListView.separated(
             padding: const EdgeInsets.symmetric(horizontal: 10),
             scrollDirection: Axis.horizontal,
@@ -567,7 +669,7 @@ class _OrdersTabState extends State<OrdersTab> {
           child: GridView.builder(
             padding: const EdgeInsets.all(10),
             gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 175,
+              maxCrossAxisExtent: 170,
               childAspectRatio: 0.92,
               crossAxisSpacing: 8,
               mainAxisSpacing: 8,
@@ -589,7 +691,7 @@ class _OrdersTabState extends State<OrdersTab> {
                                 color: Colors.blueGrey.shade50,
                                 child: Icon(
                                   prod.department == 'bar' ? Icons.local_bar : Icons.restaurant,
-                                  size: 34,
+                                  size: 32,
                                   color: Colors.blueGrey,
                                 ),
                               ),
@@ -612,9 +714,9 @@ class _OrdersTabState extends State<OrdersTab> {
           ),
         ),
 
-        // Barra Nota Rapida Immediata (stampa nota senza dover selezionare prodotti)
+        // Nota libera istantanea al reparto (senza dover selezionare articoli)
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
           child: Row(
             children: [
               DropdownButton<String>(
@@ -624,14 +726,16 @@ class _OrdersTabState extends State<OrdersTab> {
                   DropdownMenuItem(value: 'pizzeria', child: Text('Pizzeria')),
                   DropdownMenuItem(value: 'bar', child: Text('Bar')),
                 ],
-                onChanged: (v) => setState(() => _quickNoteDept = v ?? 'cucina'),
+                onChanged: (v) {
+                  if (v != null) setState(() => _quickNoteDept = v);
+                },
               ),
               const SizedBox(width: 8),
               Expanded(
                 child: TextField(
-                  controller: _quickNoteCtrl,
+                  controller: _quickStandaloneNoteCtrl,
                   decoration: const InputDecoration(
-                    hintText: 'Nota libera per reparto (es. Portare posate / Via i secondi)...',
+                    hintText: 'Nota rapida diretta al reparto (stampa subito senza articoli)...',
                     isDense: true,
                     border: OutlineInputBorder(),
                   ),
@@ -640,20 +744,22 @@ class _OrdersTabState extends State<OrdersTab> {
               const SizedBox(width: 8),
               FilledButton.tonalIcon(
                 onPressed: () async {
-                  if (_quickNoteCtrl.text.trim().isEmpty) return;
+                  if (_quickStandaloneNoteCtrl.text.trim().isEmpty) return;
                   final tName = activeTab?.tableName ??
-                      widget.posConfig.tables
-                          .firstWhere((t) => t.id == _selectedTableId, orElse: () => RestaurantTable(id: '', roomId: '', name: 'Tavolo'))
-                          .name;
+                      (isQuickBar
+                          ? 'Banco Bar'
+                          : widget.posConfig.tables
+                              .firstWhere((t) => t.id == _selectedTableId, orElse: () => RestaurantTable(id: '', roomId: '', name: 'Tavolo'))
+                              .name);
                   try {
                     await EscPosService.printStandaloneNote(
                       printer: widget.getPrinterByRole(_quickNoteDept),
                       deptTitle: _quickNoteDept,
                       tableOrCustomer: tName,
-                      noteText: _quickNoteCtrl.text,
+                      noteText: _quickStandaloneNoteCtrl.text,
                       waiterName: _activeWaiter?.name ?? '',
                     );
-                    _quickNoteCtrl.clear();
+                    _quickStandaloneNoteCtrl.clear();
                     widget.onNotify('Nota inviata direttamente in stampa!');
                   } catch (e) {
                     widget.onNotify('Errore stampa nota: $e', error: true);
@@ -666,19 +772,19 @@ class _OrdersTabState extends State<OrdersTab> {
           ),
         ),
 
-        // Riepilogo Comanda Tavolo Corrente + Invio ai Reparti
+        // Riepilogo Comanda Tavolo Corrente (con note per singolo articolo + nota finale comanda)
         Container(
-          height: 165,
+          height: 205,
           decoration: BoxDecoration(
             color: Colors.grey.shade100,
             border: Border(top: BorderSide(color: Colors.grey.shade300)),
           ),
-          padding: const EdgeInsets.all(10),
+          padding: const EdgeInsets.all(8),
           child: Column(
             children: [
               Expanded(
                 child: activeTab == null || activeTab.lines.isEmpty
-                    ? const Center(child: Text('Tocca un piatto o un preferito per aggiungerlo al tavolo'))
+                    ? const Center(child: Text('Tocca un piatto, una bibita o un preferito per aggiungerlo al conto'))
                     : ListView.builder(
                         itemCount: activeTab.lines.length,
                         itemBuilder: (_, idx) {
@@ -686,6 +792,8 @@ class _OrdersTabState extends State<OrdersTab> {
                           return Row(
                             children: [
                               IconButton(
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(),
                                 icon: const Icon(Icons.remove_circle, size: 18),
                                 onPressed: () {
                                   if (line.qty > 1) {
@@ -696,25 +804,62 @@ class _OrdersTabState extends State<OrdersTab> {
                                   _saveOpenTables();
                                 },
                               ),
+                              const SizedBox(width: 6),
                               Text('${line.qty}x ', style: const TextStyle(fontWeight: FontWeight.bold)),
                               Expanded(
                                 child: Text(
-                                  '${line.name}${line.unsentQty > 0 ? " (NUOVO: ${line.unsentQty})" : " [Inviato]"}',
+                                  '${line.name}${line.note.isNotEmpty ? " [${line.note}]" : ""}${line.unsentQty > 0 ? " (NUOVO: ${line.unsentQty})" : " [Inviato]"}',
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),
+                              IconButton(
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(),
+                                tooltip: 'Aggiungi nota al singolo prodotto',
+                                icon: Icon(
+                                  Icons.edit_note,
+                                  size: 20,
+                                  color: line.note.isNotEmpty ? Colors.deepOrange : Colors.blueGrey,
+                                ),
+                                onPressed: () async {
+                                  final res = await _editNoteDialog(line.name, line.note);
+                                  if (res != null) {
+                                    line.note = res;
+                                    _saveOpenTables();
+                                  }
+                                },
+                              ),
+                              const SizedBox(width: 8),
                               Text('EUR ${line.total.toStringAsFixed(2)}'),
                             ],
                           );
                         },
                       ),
               ),
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _orderGeneralNoteCtrl,
+                      decoration: const InputDecoration(
+                        hintText: 'Nota generale in fondo a tutta la comanda (es. Allergie, ordine uscita)...',
+                        isDense: true,
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    'Totale Tavolo (incl. coperti): EUR ${tableGrandTotal.toStringAsFixed(2)}',
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                    isQuickBar
+                        ? 'Totale Conto Bar: EUR ${tableGrandTotal.toStringAsFixed(2)}'
+                        : 'Totale Tavolo (incl. coperti): EUR ${tableGrandTotal.toStringAsFixed(2)}',
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                   ),
                   FilledButton.icon(
                     onPressed: _sendUnsentTableItems,
@@ -742,7 +887,7 @@ class _OrdersTabState extends State<OrdersTab> {
             children: [
               const Icon(Icons.receipt_long, color: Colors.deepOrange, size: 18),
               const SizedBox(width: 6),
-              Text('TAVOLI APERTI (${openList.length})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+              Text('CONTI APERTI (${openList.length})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
             ],
           ),
           const SizedBox(height: 8),
@@ -750,7 +895,7 @@ class _OrdersTabState extends State<OrdersTab> {
             child: openList.isEmpty
                 ? const Center(
                     child: Text(
-                      'Nessun tavolo con conto aperto',
+                      'Nessun tavolo o conto aperto',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: Colors.grey),
                     ),
@@ -759,15 +904,20 @@ class _OrdersTabState extends State<OrdersTab> {
                     itemCount: openList.length,
                     itemBuilder: (_, i) {
                       final tab = openList[i];
-                      final tot = tab.itemsTotal + (tab.covers * widget.posConfig.coverChargePrice);
+                      final isQuick = tab.tableId == _quickBarId;
+                      final tot = tab.itemsTotal + (isQuick ? 0.0 : (tab.covers * widget.posConfig.coverChargePrice));
                       final isSel = tab.tableId == _selectedTableId;
                       return Card(
                         color: isSel ? Theme.of(context).colorScheme.primaryContainer : null,
                         child: ListTile(
                           dense: true,
                           title: Text(tab.tableName, style: const TextStyle(fontWeight: FontWeight.bold)),
-                          subtitle: Text('${tab.roomName} • ${tab.covers} cop.\nEUR ${tot.toStringAsFixed(2)}'),
-                          isThreeLine: true,
+                          subtitle: Text(
+                            isQuick
+                                ? 'Banco • EUR ${tot.toStringAsFixed(2)}'
+                                : '${tab.roomName} • ${tab.covers} cop.\nEUR ${tot.toStringAsFixed(2)}',
+                          ),
+                          isThreeLine: !isQuick,
                           onTap: () => setState(() => _selectedTableId = tab.tableId),
                         ),
                       );
@@ -780,88 +930,236 @@ class _OrdersTabState extends State<OrdersTab> {
   }
 
   // ==========================================================================
-  // MODALITÀ 2: MENÙ PRANZO PERSONALIZZABILE + INVIO NOTE SENZA OBBLIGO PIATTI
+  // MODALITÀ 2: MENÙ PRANZO SETTIMANALE A PREZZO FISSO (SENZA PREZZI SINGOLI)
   // ==========================================================================
   Widget _buildLunchMenuWorkspace() {
-    final sections = ['Primi', 'Secondi', 'Bibite & Caffè'];
+    final sections = ['Primi', 'Secondi', 'Contorni', 'Bibite & Caffè'];
     double lunchTotal = 0;
-    for (final entry in widget.posConfig.lunchEntries) {
-      lunchTotal += (_lunchQuantities[entry.id] ?? 0) * entry.price;
+    for (final f in widget.posConfig.lunchFormulas) {
+      lunchTotal += (_lunchFormulaCounts[f.id] ?? 0) * f.price;
     }
 
+    final validLunchTable = widget.posConfig.tables.any((t) => t.id == _lunchSelectedTableId)
+        ? _lunchSelectedTableId
+        : (widget.posConfig.tables.isNotEmpty ? widget.posConfig.tables.first.id : null);
+
     return Padding(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(12),
       child: Column(
         children: [
-          Row(
+          // Barra superiore: Tavolo reale + Giorno Settimana + Persone + Totale Formule
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               SizedBox(
-                width: 220,
-                child: TextFormField(
-                  initialValue: _lunchTable,
-                  decoration: const InputDecoration(labelText: 'Tavolo / Riferimento', isDense: true, border: OutlineInputBorder()),
-                  onChanged: (v) => _lunchTable = v,
+                width: 210,
+                child: DropdownButtonFormField<String>(
+                  value: validLunchTable,
+                  decoration: const InputDecoration(labelText: 'Tavolo Ristorante', isDense: true, border: OutlineInputBorder()),
+                  items: widget.posConfig.tables.map((t) {
+                    final r = widget.posConfig.rooms.firstWhere(
+                      (rm) => rm.id == t.roomId,
+                      orElse: () => DiningRoom(id: '', name: ''),
+                    );
+                    return DropdownMenuItem(value: t.id, child: Text('${t.name} (${r.name})'));
+                  }).toList(),
+                  onChanged: (v) => setState(() => _lunchSelectedTableId = v),
                 ),
               ),
-              const SizedBox(width: 12),
-              const Icon(Icons.people),
-              const SizedBox(width: 4),
-              const Text('Persone al tavolo:', style: TextStyle(fontWeight: FontWeight.bold)),
-              IconButton(
-                icon: const Icon(Icons.remove_circle_outline),
-                onPressed: () => setState(() {
-                  if (_lunchCovers > 1) _lunchCovers--;
-                }),
+              DropdownButton<String>(
+                value: _lunchDay,
+                items: PosConfig.weekDays
+                    .map((d) => DropdownMenuItem(value: d, child: Text('Menù $d', style: const TextStyle(fontWeight: FontWeight.bold))))
+                    .toList(),
+                onChanged: (v) {
+                  if (v != null) setState(() => _lunchDay = v);
+                },
               ),
-              Text('$_lunchCovers', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-              IconButton(
-                icon: const Icon(Icons.add_circle_outline),
-                onPressed: () => setState(() => _lunchCovers++),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.people, size: 18),
+                  const SizedBox(width: 4),
+                  const Text('Persone:', style: TextStyle(fontWeight: FontWeight.bold)),
+                  IconButton(
+                    icon: const Icon(Icons.remove_circle_outline),
+                    onPressed: () => setState(() {
+                      if (_lunchCovers > 1) _lunchCovers--;
+                    }),
+                  ),
+                  Text('$_lunchCovers', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                  IconButton(
+                    icon: const Icon(Icons.add_circle_outline),
+                    onPressed: () => setState(() => _lunchCovers++),
+                  ),
+                ],
               ),
-              const Spacer(),
-              Text('Totale Menù Pranzo: EUR ${lunchTotal.toStringAsFixed(2)}',
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              Text('Totale Menù Fisso: EUR ${lunchTotal.toStringAsFixed(2)}',
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0F62FE))),
             ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
+
+          // Selettore Formule Prezzo Fisso (es. Completo 15€, Solo Primo 10€, ecc.)
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: Colors.blue.withValues(alpha: 0.06),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Seleziona Formule / Pacchetti scelti al tavolo (anche combinabili tra loro):',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: widget.posConfig.lunchFormulas.map((f) {
+                    final cnt = _lunchFormulaCounts[f.id] ?? 0;
+                    return Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: cnt > 0 ? Theme.of(context).colorScheme.primaryContainer : Colors.white,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: Colors.grey.shade400),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text('${f.name} (EUR ${f.price.toStringAsFixed(2)})',
+                              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                          IconButton(
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(),
+                            icon: const Icon(Icons.remove_circle_outline, size: 18),
+                            onPressed: () => setState(() {
+                              if (cnt > 0) _lunchFormulaCounts[f.id] = cnt - 1;
+                            }),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            child: Text('$cnt', style: const TextStyle(fontWeight: FontWeight.bold)),
+                          ),
+                          IconButton(
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(),
+                            icon: const Icon(Icons.add_circle, size: 18, color: Color(0xFF0F62FE)),
+                            onPressed: () => setState(() => _lunchFormulaCounts[f.id] = cnt + 1),
+                          ),
+                        ],
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+
+          // 4 Colonne Portate del Giorno (SENZA prezzi singoli + possibilità aggiunta rapida al volo)
           Expanded(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: sections.map((sec) {
-                final items = widget.posConfig.lunchEntries.where((e) => e.section == sec).toList();
+                final items = widget.posConfig.lunchEntries
+                    .where((e) => e.dayOfWeek == _lunchDay && e.section == sec)
+                    .toList();
                 return Expanded(
                   child: Card(
                     child: Padding(
-                      padding: const EdgeInsets.all(10),
+                      padding: const EdgeInsets.all(8),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Text(sec.toUpperCase(), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(sec.toUpperCase(), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                              IconButton(
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(),
+                                tooltip: 'Aggiungi voce a $sec ($_lunchDay)',
+                                icon: const Icon(Icons.add_box, size: 20, color: Color(0xFF0F62FE)),
+                                onPressed: () {
+                                  final addCtrl = TextEditingController();
+                                  showDialog(
+                                    context: context,
+                                    builder: (ctx) => AlertDialog(
+                                      title: Text('Aggiungi in $sec ($_lunchDay)'),
+                                      content: TextField(controller: addCtrl, autofocus: true, decoration: const InputDecoration(labelText: 'Nome portata/bibita')),
+                                      actions: [
+                                        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
+                                        FilledButton(
+                                          onPressed: () {
+                                            if (addCtrl.text.trim().isEmpty) return;
+                                            widget.posConfig.lunchEntries.add(LunchMenuEntry(
+                                              id: 'l_${DateTime.now().millisecondsSinceEpoch}',
+                                              dayOfWeek: _lunchDay,
+                                              section: sec,
+                                              name: addCtrl.text.trim(),
+                                              department: sec == 'Bibite & Caffè' ? 'bar' : 'cucina',
+                                            ));
+                                            widget.onPosConfigChanged(widget.posConfig);
+                                            Navigator.pop(ctx);
+                                            setState(() {});
+                                          },
+                                          child: const Text('Aggiungi'),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                },
+                              ),
+                            ],
+                          ),
                           const Divider(),
                           Expanded(
                             child: ListView.builder(
                               itemCount: items.length,
                               itemBuilder: (_, idx) {
                                 final item = items[idx];
-                                final q = _lunchQuantities[item.id] ?? 0;
-                                return ListTile(
-                                  dense: true,
-                                  contentPadding: EdgeInsets.zero,
-                                  title: Text(item.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-                                  subtitle: Text('EUR ${item.price.toStringAsFixed(2)}'),
-                                  trailing: Row(
-                                    mainAxisSize: MainAxisSize.min,
+                                final q = _lunchDishCounts[item.id] ?? 0;
+                                final dNote = _lunchDishNotes[item.id] ?? '';
+                                return Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 2),
+                                  child: Row(
                                     children: [
+                                      Expanded(
+                                        child: Text(
+                                          '${item.name}${dNote.isNotEmpty ? " [$dNote]" : ""}',
+                                          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
+                                        ),
+                                      ),
                                       IconButton(
-                                        icon: const Icon(Icons.remove_circle_outline, size: 20),
+                                        padding: EdgeInsets.zero,
+                                        constraints: const BoxConstraints(),
+                                        icon: Icon(Icons.edit_note, size: 18, color: dNote.isNotEmpty ? Colors.deepOrange : Colors.grey),
+                                        onPressed: () async {
+                                          final res = await _editNoteDialog(item.name, dNote);
+                                          if (res != null) setState(() => _lunchDishNotes[item.id] = res);
+                                        },
+                                      ),
+                                      IconButton(
+                                        padding: EdgeInsets.zero,
+                                        constraints: const BoxConstraints(),
+                                        icon: const Icon(Icons.remove_circle_outline, size: 18),
                                         onPressed: () => setState(() {
-                                          if (q > 0) _lunchQuantities[item.id] = q - 1;
+                                          if (q > 0) _lunchDishCounts[item.id] = q - 1;
                                         }),
                                       ),
-                                      Text('$q', style: const TextStyle(fontWeight: FontWeight.bold)),
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                                        child: Text('$q', style: const TextStyle(fontWeight: FontWeight.bold)),
+                                      ),
                                       IconButton(
-                                        icon: const Icon(Icons.add_circle, size: 20, color: Color(0xFF0F62FE)),
-                                        onPressed: () => setState(() => _lunchQuantities[item.id] = q + 1),
+                                        padding: EdgeInsets.zero,
+                                        constraints: const BoxConstraints(),
+                                        icon: const Icon(Icons.add_circle, size: 18, color: Color(0xFF0F62FE)),
+                                        onPressed: () => setState(() => _lunchDishCounts[item.id] = q + 1),
                                       ),
                                     ],
                                   ),
@@ -878,13 +1176,15 @@ class _OrdersTabState extends State<OrdersTab> {
             ),
           ),
           const SizedBox(height: 8),
+
+          // Nota generale + invio comanda pranzo (anche solo nota senza portate)
           Row(
             children: [
               Expanded(
                 child: TextField(
-                  controller: _lunchNoteCtrl,
+                  controller: _lunchGeneralNoteCtrl,
                   decoration: const InputDecoration(
-                    labelText: 'Note cucina/bar (inviabili anche da sole senza cliccare piatti)',
+                    labelText: 'Nota generale comanda pranzo (inviabile anche da sola senza cliccare piatti)',
                     border: OutlineInputBorder(),
                     isDense: true,
                   ),
@@ -893,21 +1193,34 @@ class _OrdersTabState extends State<OrdersTab> {
               const SizedBox(width: 10),
               FilledButton.icon(
                 onPressed: () async {
+                  final tableObj = widget.posConfig.tables.firstWhere(
+                    (t) => t.id == validLunchTable,
+                    orElse: () => RestaurantTable(id: '', roomId: '', name: 'Tavolo Pranzo'),
+                  );
+
                   final selectedItems = <OrderItem>[];
-                  for (final entry in widget.posConfig.lunchEntries) {
-                    final q = _lunchQuantities[entry.id] ?? 0;
+                  for (final entry in widget.posConfig.lunchEntries.where((e) => e.dayOfWeek == _lunchDay)) {
+                    final q = _lunchDishCounts[entry.id] ?? 0;
                     if (q > 0) {
                       selectedItems.add(OrderItem(
                         id: entry.id,
                         name: entry.name,
                         qty: q,
                         department: entry.department,
+                        note: _lunchDishNotes[entry.id] ?? '',
                       ));
                     }
                   }
-                  final note = _lunchNoteCtrl.text.trim();
+
+                  final chosenFormulas = <String>[];
+                  for (final f in widget.posConfig.lunchFormulas) {
+                    final cnt = _lunchFormulaCounts[f.id] ?? 0;
+                    if (cnt > 0) chosenFormulas.add('${cnt}x ${f.name}');
+                  }
+
+                  final note = _lunchGeneralNoteCtrl.text.trim();
                   if (selectedItems.isEmpty && note.isEmpty) {
-                    widget.onNotify('Inserisci almeno una portata o una nota.', error: true);
+                    widget.onNotify('Seleziona almeno una portata o scrivi una nota da mandare.', error: true);
                     return;
                   }
 
@@ -916,17 +1229,18 @@ class _OrdersTabState extends State<OrdersTab> {
                       await EscPosService.printStandaloneNote(
                         printer: widget.getPrinterByRole('cucina'),
                         deptTitle: 'CUCINA - MENU PRANZO',
-                        tableOrCustomer: '$_lunchTable ($_lunchCovers pers.)',
+                        tableOrCustomer: '${tableObj.name} ($_lunchCovers pers.)',
                         noteText: note,
                         waiterName: _activeWaiter?.name ?? '',
                       );
                     } else {
                       final kOrder = KitchenOrder(
                         id: DateTime.now().millisecondsSinceEpoch.toString(),
-                        tableOrCustomer: '$_lunchTable ($_lunchCovers pers.)',
+                        tableOrCustomer: '${tableObj.name} ($_lunchCovers pers.)',
                         generalNote: [
                           if (_activeWaiter != null) 'Cam: ${_activeWaiter!.name}',
-                          if (note.isNotEmpty) note,
+                          if (chosenFormulas.isNotEmpty) 'Formule: ${chosenFormulas.join(", ")}',
+                          if (note.isNotEmpty) 'NOTA COMANDA: $note',
                         ].join(' | '),
                         createdAt: DateTime.now(),
                         items: selectedItems,
@@ -945,12 +1259,14 @@ class _OrdersTabState extends State<OrdersTab> {
                       widget.onOrdersUpdated([kOrder, ...widget.orders]);
                     }
                     setState(() {
-                      _lunchQuantities.clear();
-                      _lunchNoteCtrl.clear();
+                      _lunchDishCounts.clear();
+                      _lunchDishNotes.clear();
+                      _lunchFormulaCounts.clear();
+                      _lunchGeneralNoteCtrl.clear();
                     });
-                    widget.onNotify('Comanda / Nota Menù Pranzo inviata!');
+                    widget.onNotify('Comanda Menù Pranzo inviata!');
                   } catch (e) {
-                    widget.onNotify('Errore stampa: $e', error: true);
+                    widget.onNotify('Errore stampa pranzo: $e', error: true);
                   }
                 },
                 icon: const Icon(Icons.print),
@@ -964,9 +1280,15 @@ class _OrdersTabState extends State<OrdersTab> {
   }
 
   // ==========================================================================
-  // MODALITÀ 3: ASPORTO RAPIDO
+  // MODALITÀ 3: ASPORTO (CON LISTINO SEPARATO + NOTE SINGOLE E FINALI)
   // ==========================================================================
   Widget _buildTakeawayWorkspace() {
+    final taList = widget.posConfig.takeawayProducts;
+    double taTotal = 0;
+    for (final p in taList) {
+      taTotal += (_takeawayQuantities[p.id] ?? 0) * p.price;
+    }
+
     return Padding(
       padding: const EdgeInsets.all(14),
       child: Column(
@@ -992,7 +1314,7 @@ class _OrdersTabState extends State<OrdersTab> {
                 flex: 2,
                 child: TextField(
                   controller: _takeawayNoteCtrl,
-                  decoration: const InputDecoration(labelText: 'Note Asporto', isDense: true, border: OutlineInputBorder()),
+                  decoration: const InputDecoration(labelText: 'Nota finale comanda Asporto', isDense: true, border: OutlineInputBorder()),
                 ),
               ),
             ],
@@ -1000,17 +1322,29 @@ class _OrdersTabState extends State<OrdersTab> {
           const SizedBox(height: 10),
           Expanded(
             child: ListView.builder(
-              itemCount: widget.posConfig.products.length,
+              itemCount: taList.length,
               itemBuilder: (_, i) {
-                final prod = widget.posConfig.products[i];
+                final prod = taList[i];
                 final q = _takeawayQuantities[prod.id] ?? 0;
+                final itemNote = _takeawayItemNotes[prod.id] ?? '';
                 return Card(
                   child: ListTile(
-                    title: Text(prod.name, style: const TextStyle(fontWeight: FontWeight.bold)),
+                    title: Text(
+                      '${prod.name}${itemNote.isNotEmpty ? " [$itemNote]" : ""}',
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
                     subtitle: Text('${prod.category} • EUR ${prod.price.toStringAsFixed(2)}'),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        IconButton(
+                          tooltip: 'Nota singolo articolo',
+                          icon: Icon(Icons.edit_note, color: itemNote.isNotEmpty ? Colors.deepOrange : Colors.blueGrey),
+                          onPressed: () async {
+                            final res = await _editNoteDialog(prod.name, itemNote);
+                            if (res != null) setState(() => _takeawayItemNotes[prod.id] = res);
+                          },
+                        ),
                         IconButton(
                           icon: const Icon(Icons.remove_circle_outline),
                           onPressed: () => setState(() {
@@ -1030,15 +1364,23 @@ class _OrdersTabState extends State<OrdersTab> {
             ),
           ),
           Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
+              Text('Totale Asporto: EUR ${taTotal.toStringAsFixed(2)}',
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
               FilledButton.icon(
                 onPressed: () async {
                   final items = <OrderItem>[];
-                  for (final p in widget.posConfig.products) {
+                  for (final p in taList) {
                     final q = _takeawayQuantities[p.id] ?? 0;
                     if (q > 0) {
-                      items.add(OrderItem(id: p.id, name: p.name, qty: q, department: p.department));
+                      items.add(OrderItem(
+                        id: p.id,
+                        name: p.name,
+                        qty: q,
+                        department: p.department,
+                        note: _takeawayItemNotes[p.id] ?? '',
+                      ));
                     }
                   }
                   if (items.isEmpty) {
@@ -1051,7 +1393,10 @@ class _OrdersTabState extends State<OrdersTab> {
                     tableOrCustomer: 'ASPORTO: $cust',
                     pickupTime: _takeawayTimeCtrl.text.trim(),
                     isPreorder: _takeawayTimeCtrl.text.trim().isNotEmpty,
-                    generalNote: _takeawayNoteCtrl.text.trim(),
+                    generalNote: [
+                      if (_activeWaiter != null) 'Cam: ${_activeWaiter!.name}',
+                      if (_takeawayNoteCtrl.text.trim().isNotEmpty) 'NOTA COMANDA: ${_takeawayNoteCtrl.text.trim()}',
+                    ].join(' | '),
                     createdAt: DateTime.now(),
                     items: items,
                   );
@@ -1070,6 +1415,7 @@ class _OrdersTabState extends State<OrdersTab> {
                     widget.onOrdersUpdated([kOrder, ...widget.orders]);
                     setState(() {
                       _takeawayQuantities.clear();
+                      _takeawayItemNotes.clear();
                       _takeawayCustomerCtrl.clear();
                       _takeawayTimeCtrl.clear();
                       _takeawayNoteCtrl.clear();

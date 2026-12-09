@@ -5,14 +5,9 @@ class WaiterUser {
   String name;
   String pin;
 
-  WaiterUser({
-    required this.id,
-    required this.name,
-    required this.pin,
-  });
+  WaiterUser({required this.id, required this.name, required this.pin});
 
   Map<String, dynamic> toJson() => {'id': id, 'name': name, 'pin': pin};
-
   factory WaiterUser.fromJson(Map<String, dynamic> j) => WaiterUser(
         id: j['id'] ?? '',
         name: j['name'] ?? 'Cameriere',
@@ -27,7 +22,6 @@ class DiningRoom {
   DiningRoom({required this.id, required this.name});
 
   Map<String, dynamic> toJson() => {'id': id, 'name': name};
-
   factory DiningRoom.fromJson(Map<String, dynamic> j) =>
       DiningRoom(id: j['id'] ?? '', name: j['name'] ?? 'Sala');
 }
@@ -37,14 +31,9 @@ class RestaurantTable {
   String roomId;
   String name;
 
-  RestaurantTable({
-    required this.id,
-    required this.roomId,
-    required this.name,
-  });
+  RestaurantTable({required this.id, required this.roomId, required this.name});
 
   Map<String, dynamic> toJson() => {'id': id, 'roomId': roomId, 'name': name};
-
   factory RestaurantTable.fromJson(Map<String, dynamic> j) => RestaurantTable(
         id: j['id'] ?? '',
         roomId: j['roomId'] ?? '',
@@ -55,7 +44,7 @@ class RestaurantTable {
 class PosProduct {
   String id;
   String name;
-  String category; // 'Antipasti', 'Primi', 'Secondi', 'Pizze', 'Dolci', 'Bibite', 'Caffetteria'
+  String category; // 'Antipasti', 'Primi', 'Secondi', 'Contorni', 'Pizze', 'Dolci', 'Bibite', 'Caffetteria'
   String department; // 'cucina', 'pizzeria', 'bar'
   double price;
   int vatRate;
@@ -72,6 +61,27 @@ class PosProduct {
     this.isFavorite = false,
     this.imageBase64 = '',
   });
+
+  PosProduct copyWith({
+    String? id,
+    String? name,
+    String? category,
+    String? department,
+    double? price,
+    int? vatRate,
+    bool? isFavorite,
+    String? imageBase64,
+  }) =>
+      PosProduct(
+        id: id ?? this.id,
+        name: name ?? this.name,
+        category: category ?? this.category,
+        department: department ?? this.department,
+        price: price ?? this.price,
+        vatRate: vatRate ?? this.vatRate,
+        isFavorite: isFavorite ?? this.isFavorite,
+        imageBase64: imageBase64 ?? this.imageBase64,
+      );
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -191,39 +201,77 @@ class OpenTableTab {
       );
 }
 
-class LunchMenuEntry {
+class LunchFormula {
   String id;
-  String section; // 'Primi', 'Secondi', 'Bibite & Caffè'
   String name;
   double price;
+  String description;
+
+  LunchFormula({
+    required this.id,
+    required this.name,
+    required this.price,
+    this.description = '',
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'price': price,
+        'description': description,
+      };
+
+  factory LunchFormula.fromJson(Map<String, dynamic> j) => LunchFormula(
+        id: j['id'] ?? '',
+        name: j['name'] ?? 'Menù Fisso',
+        price: (j['price'] as num?)?.toDouble() ?? 12.0,
+        description: j['description'] ?? '',
+      );
+}
+
+class LunchMenuEntry {
+  String id;
+  String dayOfWeek; // 'Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica'
+  String section; // 'Primi', 'Secondi', 'Contorni', 'Bibite & Caffè'
+  String name;
   String department;
 
   LunchMenuEntry({
     required this.id,
+    this.dayOfWeek = 'Lunedì',
     required this.section,
     required this.name,
-    this.price = 0.0,
     this.department = 'cucina',
   });
 
   Map<String, dynamic> toJson() => {
         'id': id,
+        'dayOfWeek': dayOfWeek,
         'section': section,
         'name': name,
-        'price': price,
         'department': department,
       };
 
   factory LunchMenuEntry.fromJson(Map<String, dynamic> j) => LunchMenuEntry(
         id: j['id'] ?? '',
+        dayOfWeek: j['dayOfWeek'] ?? 'Lunedì',
         section: j['section'] ?? 'Primi',
         name: j['name'] ?? '',
-        price: (j['price'] as num?)?.toDouble() ?? 0.0,
         department: j['department'] ?? 'cucina',
       );
 }
 
 class PosConfig {
+  static const List<String> weekDays = [
+    'Lunedì',
+    'Martedì',
+    'Mercoledì',
+    'Giovedì',
+    'Venerdì',
+    'Sabato',
+    'Domenica',
+  ];
+
   String restaurantName;
   String adminPin;
   double coverChargePrice;
@@ -231,6 +279,8 @@ class PosConfig {
   List<DiningRoom> rooms;
   List<RestaurantTable> tables;
   List<PosProduct> products;
+  List<PosProduct> takeawayProducts;
+  List<LunchFormula> lunchFormulas;
   List<LunchMenuEntry> lunchEntries;
 
   PosConfig({
@@ -241,57 +291,79 @@ class PosConfig {
     required this.rooms,
     required this.tables,
     required this.products,
+    required this.takeawayProducts,
+    required this.lunchFormulas,
     required this.lunchEntries,
   });
 
-  factory PosConfig.defaults() => PosConfig(
-        restaurantName: 'RISTORANTE AFT VISUAL',
-        adminPin: '0000',
-        coverChargePrice: 2.0,
-        waiters: [
-          WaiterUser(id: 'w1', name: 'Emilio', pin: '1234'),
-        ],
-        rooms: [
-          DiningRoom(id: 'r1', name: 'Sala Principale'),
-          DiningRoom(id: 'r2', name: 'Dehors / Esterno'),
-        ],
-        tables: [
-          RestaurantTable(id: 't1', roomId: 'r1', name: 'Tavolo 1'),
-          RestaurantTable(id: 't2', roomId: 'r1', name: 'Tavolo 2'),
-          RestaurantTable(id: 't3', roomId: 'r1', name: 'Tavolo 3'),
-          RestaurantTable(id: 't4', roomId: 'r1', name: 'Tavolo 4'),
-          RestaurantTable(id: 't5', roomId: 'r2', name: 'Esterno 1'),
-          RestaurantTable(id: 't6', roomId: 'r2', name: 'Esterno 2'),
-        ],
-        products: [
-          PosProduct(id: 'p_acq_nat', name: 'Acqua Naturale 0.75L', category: 'Bibite', department: 'bar', price: 2.50, vatRate: 10, isFavorite: true),
-          PosProduct(id: 'p_acq_fri', name: 'Acqua Frizzante 0.75L', category: 'Bibite', department: 'bar', price: 2.50, vatRate: 10, isFavorite: true),
-          PosProduct(id: 'p_caffe', name: 'Caffè Espresso', category: 'Caffetteria', department: 'bar', price: 1.30, vatRate: 10, isFavorite: true),
-          PosProduct(id: 'p_coca', name: 'Coca-Cola 33cl', category: 'Bibite', department: 'bar', price: 3.50, vatRate: 10, isFavorite: true),
-          PosProduct(id: 'p_birra', name: 'Birra Media Spina', category: 'Bibite', department: 'bar', price: 5.00, vatRate: 10, isFavorite: true),
-          PosProduct(id: 'p_vino', name: 'Calice Vino Rosso', category: 'Bibite', department: 'bar', price: 4.50, vatRate: 10, isFavorite: true),
-          PosProduct(id: 'p_carb', name: 'Spaghetti alla Carbonara', category: 'Primi', department: 'cucina', price: 12.00, vatRate: 10),
-          PosProduct(id: 'p_pis', name: 'Pisarei e Fasò', category: 'Primi', department: 'cucina', price: 11.00, vatRate: 10),
-          PosProduct(id: 'p_tagl', name: 'Tagliata di Manzo Rucola', category: 'Secondi', department: 'cucina', price: 18.00, vatRate: 10),
-          PosProduct(id: 'p_marg', name: 'Pizza Margherita', category: 'Pizze', department: 'pizzeria', price: 7.50, vatRate: 10),
-          PosProduct(id: 'p_diav', name: 'Pizza Diavola', category: 'Pizze', department: 'pizzeria', price: 9.00, vatRate: 10),
-          PosProduct(id: 'p_tira', name: 'Tiramisù della Casa', category: 'Dolci', department: 'cucina', price: 5.50, vatRate: 10),
-        ],
-        lunchEntries: [
-          LunchMenuEntry(id: 'l_p1', section: 'Primi', name: 'Primo 1 - Pasta al Pomodoro', price: 8.0, department: 'cucina'),
-          LunchMenuEntry(id: 'l_p2', section: 'Primi', name: 'Primo 2 - Risotto del Giorno', price: 8.5, department: 'cucina'),
-          LunchMenuEntry(id: 'l_p3', section: 'Primi', name: 'Primo 3 - Lasagne al Forno', price: 9.0, department: 'cucina'),
-          LunchMenuEntry(id: 'l_s1', section: 'Secondi', name: 'Secondo 1 - Scaloppine al Limone', price: 10.0, department: 'cucina'),
-          LunchMenuEntry(id: 'l_s2', section: 'Secondi', name: 'Secondo 2 - Petto di Pollo Griglia', price: 9.5, department: 'cucina'),
-          LunchMenuEntry(id: 'l_s3', section: 'Secondi', name: 'Secondo 3 - Cotoletta e Patatine', price: 10.0, department: 'cucina'),
-          LunchMenuEntry(id: 'l_b1', section: 'Bibite & Caffè', name: 'Acqua Naturale 0.5L', price: 1.5, department: 'bar'),
-          LunchMenuEntry(id: 'l_b2', section: 'Bibite & Caffè', name: 'Acqua Frizzante 0.5L', price: 1.5, department: 'bar'),
-          LunchMenuEntry(id: 'l_b3', section: 'Bibite & Caffè', name: 'Coca-Cola Lattina', price: 2.5, department: 'bar'),
-          LunchMenuEntry(id: 'l_b4', section: 'Bibite & Caffè', name: 'Fanta / Sprite Lattina', price: 2.5, department: 'bar'),
-          LunchMenuEntry(id: 'l_b5', section: 'Bibite & Caffè', name: 'Calice Vino / Birra Piccola', price: 3.0, department: 'bar'),
-          LunchMenuEntry(id: 'l_b6', section: 'Bibite & Caffè', name: 'Caffè Espresso', price: 1.2, department: 'bar'),
-        ],
-      );
+  static List<LunchMenuEntry> _defaultWeekLunchEntries() {
+    final list = <LunchMenuEntry>[];
+    for (final day in weekDays) {
+      list.addAll([
+        LunchMenuEntry(id: '${day}_p1', dayOfWeek: day, section: 'Primi', name: 'Pasta al Pomodoro / Ragù', department: 'cucina'),
+        LunchMenuEntry(id: '${day}_p2', dayOfWeek: day, section: 'Primi', name: 'Risotto del Giorno', department: 'cucina'),
+        LunchMenuEntry(id: '${day}_p3', dayOfWeek: day, section: 'Primi', name: 'Lasagne / Pasta al Forno', department: 'cucina'),
+        LunchMenuEntry(id: '${day}_s1', dayOfWeek: day, section: 'Secondi', name: 'Scaloppine al Limone', department: 'cucina'),
+        LunchMenuEntry(id: '${day}_s2', dayOfWeek: day, section: 'Secondi', name: 'Petto di Pollo alla Griglia', department: 'cucina'),
+        LunchMenuEntry(id: '${day}_s3', dayOfWeek: day, section: 'Secondi', name: 'Cotoletta alla Milanese', department: 'cucina'),
+        LunchMenuEntry(id: '${day}_c1', dayOfWeek: day, section: 'Contorni', name: 'Patatine Fritte', department: 'cucina'),
+        LunchMenuEntry(id: '${day}_c2', dayOfWeek: day, section: 'Contorni', name: 'Insalata Mista / Verdure Griglia', department: 'cucina'),
+        LunchMenuEntry(id: '${day}_b1', dayOfWeek: day, section: 'Bibite & Caffè', name: 'Acqua Naturale 0.5L', department: 'bar'),
+        LunchMenuEntry(id: '${day}_b2', dayOfWeek: day, section: 'Bibite & Caffè', name: 'Acqua Frizzante 0.5L', department: 'bar'),
+        LunchMenuEntry(id: '${day}_b3', dayOfWeek: day, section: 'Bibite & Caffè', name: 'Coca-Cola Lattina', department: 'bar'),
+        LunchMenuEntry(id: '${day}_b4', dayOfWeek: day, section: 'Bibite & Caffè', name: 'Fanta / Sprite Lattina', department: 'bar'),
+        LunchMenuEntry(id: '${day}_b5', dayOfWeek: day, section: 'Bibite & Caffè', name: 'Calice Vino / Birra Piccola', department: 'bar'),
+        LunchMenuEntry(id: '${day}_b6', dayOfWeek: day, section: 'Bibite & Caffè', name: 'Caffè Espresso', department: 'bar'),
+      ]);
+    }
+    return list;
+  }
+
+  factory PosConfig.defaults() {
+    final baseProducts = [
+      PosProduct(id: 'p_acq_nat', name: 'Acqua Naturale 0.75L', category: 'Bibite', department: 'bar', price: 2.50, vatRate: 10, isFavorite: true),
+      PosProduct(id: 'p_acq_fri', name: 'Acqua Frizzante 0.75L', category: 'Bibite', department: 'bar', price: 2.50, vatRate: 10, isFavorite: true),
+      PosProduct(id: 'p_caffe', name: 'Caffè Espresso', category: 'Caffetteria', department: 'bar', price: 1.30, vatRate: 10, isFavorite: true),
+      PosProduct(id: 'p_coca', name: 'Coca-Cola 33cl', category: 'Bibite', department: 'bar', price: 3.50, vatRate: 10, isFavorite: true),
+      PosProduct(id: 'p_birra', name: 'Birra Media Spina', category: 'Bibite', department: 'bar', price: 5.00, vatRate: 10, isFavorite: true),
+      PosProduct(id: 'p_vino', name: 'Calice Vino Rosso', category: 'Bibite', department: 'bar', price: 4.50, vatRate: 10, isFavorite: true),
+      PosProduct(id: 'p_carb', name: 'Spaghetti alla Carbonara', category: 'Primi', department: 'cucina', price: 12.00, vatRate: 10),
+      PosProduct(id: 'p_pis', name: 'Pisarei e Fasò', category: 'Primi', department: 'cucina', price: 11.00, vatRate: 10),
+      PosProduct(id: 'p_tagl', name: 'Tagliata di Manzo Rucola', category: 'Secondi', department: 'cucina', price: 18.00, vatRate: 10),
+      PosProduct(id: 'p_marg', name: 'Pizza Margherita', category: 'Pizze', department: 'pizzeria', price: 7.50, vatRate: 10),
+      PosProduct(id: 'p_diav', name: 'Pizza Diavola', category: 'Pizze', department: 'pizzeria', price: 9.00, vatRate: 10),
+      PosProduct(id: 'p_tira', name: 'Tiramisù della Casa', category: 'Dolci', department: 'cucina', price: 5.50, vatRate: 10),
+    ];
+
+    return PosConfig(
+      restaurantName: 'RISTORANTE AFT VISUAL',
+      adminPin: '0000',
+      coverChargePrice: 2.0,
+      waiters: [
+        WaiterUser(id: 'w1', name: 'Emilio', pin: '1234'),
+      ],
+      rooms: [
+        DiningRoom(id: 'r1', name: 'Sala Principale'),
+        DiningRoom(id: 'r2', name: 'Esterno'),
+      ],
+      tables: [
+        RestaurantTable(id: 't1', roomId: 'r1', name: 'Tavolo 1'),
+        RestaurantTable(id: 't2', roomId: 'r1', name: 'Tavolo 2'),
+        RestaurantTable(id: 't3', roomId: 'r1', name: 'Tavolo 3'),
+        RestaurantTable(id: 't4', roomId: 'r1', name: 'Tavolo 4'),
+        RestaurantTable(id: 't5', roomId: 'r2', name: 'Esterno 1'),
+        RestaurantTable(id: 't6', roomId: 'r2', name: 'Esterno 2'),
+      ],
+      products: baseProducts,
+      takeawayProducts: baseProducts.map((p) => p.copyWith(id: 'ta_${p.id}')).toList(),
+      lunchFormulas: [
+        LunchFormula(id: 'lf_full', name: 'Menù Completo (Primo + Secondo + Contorno + Bibita + Caffè)', price: 15.0),
+        LunchFormula(id: 'lf_primo', name: 'Menù Primo (Primo + Acqua/Bibita + Caffè)', price: 10.0),
+        LunchFormula(id: 'lf_secondo', name: 'Menù Secondo (Secondo + Contorno + Acqua/Bibita + Caffè)', price: 12.0),
+      ],
+      lunchEntries: _defaultWeekLunchEntries(),
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'restaurantName': restaurantName,
@@ -301,11 +373,22 @@ class PosConfig {
         'rooms': rooms.map((e) => e.toJson()).toList(),
         'tables': tables.map((e) => e.toJson()).toList(),
         'products': products.map((e) => e.toJson()).toList(),
+        'takeawayProducts': takeawayProducts.map((e) => e.toJson()).toList(),
+        'lunchFormulas': lunchFormulas.map((e) => e.toJson()).toList(),
         'lunchEntries': lunchEntries.map((e) => e.toJson()).toList(),
       };
 
   factory PosConfig.fromJson(Map<String, dynamic> j) {
     final def = PosConfig.defaults();
+    final prods = (j['products'] as List?)
+            ?.map((e) => PosProduct.fromJson(Map<String, dynamic>.from(e)))
+            .toList() ??
+        def.products;
+    final taProds = (j['takeawayProducts'] as List?)
+            ?.map((e) => PosProduct.fromJson(Map<String, dynamic>.from(e)))
+            .toList() ??
+        prods.map((p) => p.copyWith(id: 'ta_${p.id}')).toList();
+
     return PosConfig(
       restaurantName: j['restaurantName'] ?? def.restaurantName,
       adminPin: j['adminPin'] ?? '0000',
@@ -322,10 +405,12 @@ class PosConfig {
               ?.map((e) => RestaurantTable.fromJson(Map<String, dynamic>.from(e)))
               .toList() ??
           def.tables,
-      products: (j['products'] as List?)
-              ?.map((e) => PosProduct.fromJson(Map<String, dynamic>.from(e)))
+      products: prods,
+      takeawayProducts: taProds,
+      lunchFormulas: (j['lunchFormulas'] as List?)
+              ?.map((e) => LunchFormula.fromJson(Map<String, dynamic>.from(e)))
               .toList() ??
-          def.products,
+          def.lunchFormulas,
       lunchEntries: (j['lunchEntries'] as List?)
               ?.map((e) => LunchMenuEntry.fromJson(Map<String, dynamic>.from(e)))
               .toList() ??
