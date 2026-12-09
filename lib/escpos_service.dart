@@ -478,7 +478,7 @@ class EscPosService {
     await sendBytes(printer.ip, printer.port, bytes);
   }
 
-  /// Stampa Preconto Tavolo (riepilogo non fiscale con coperti e totale)
+  /// Stampa Preconto Tavolo (riepilogo non fiscale con coperti, totale e divisione opzionale)
   static Future<void> printPreconto({
     required PrinterDevice printer,
     required String restaurantName,
@@ -488,6 +488,7 @@ class EscPosService {
     required double coverPrice,
     required List<Map<String, dynamic>> lines,
     String waiterName = "",
+    int splitCount = 1,
   }) async {
     final nowStr = DateFormat("dd/MM/yyyy HH:mm").format(DateTime.now());
     final bytes = <int>[
@@ -527,6 +528,11 @@ class EscPosService {
       ...boldOn,
       ...sizeTall,
       ..._txt(_row("TOTALE PRECONTO", "EUR ${_fmtEur(grandTotal)}")),
+      if (splitCount > 1) ...[
+        ..._txt(_divider("-")),
+        ..._txt(_row("DIVISO $splitCount PERSONE", "")),
+        ..._txt(_row("QUOTA A PERSONA", "EUR ${_fmtEur(grandTotal / splitCount)}")),
+      ],
       ...sizeNormal,
       ...boldOff,
       ..._txt("\n"),

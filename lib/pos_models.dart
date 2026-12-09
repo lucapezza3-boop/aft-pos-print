@@ -317,6 +317,58 @@ class TakeawayTab {
       );
 }
 
+class OpenLunchTableTab {
+  String tableId;
+  String tableName;
+  String roomName;
+  int covers;
+  Map<String, int> formulaCounts;
+  List<TableOrderLine> lines;
+  Set<int> sentCourses;
+
+  OpenLunchTableTab({
+    required this.tableId,
+    required this.tableName,
+    required this.roomName,
+    this.covers = 2,
+    Map<String, int>? formulaCounts,
+    List<TableOrderLine>? lines,
+    Set<int>? sentCourses,
+  })  : formulaCounts = formulaCounts ?? {},
+        lines = lines ?? [],
+        sentCourses = sentCourses ?? {};
+
+  double totalWithFormulas(List<LunchFormula> formulas) {
+    double tot = 0.0;
+    for (final f in formulas) {
+      tot += (formulaCounts[f.id] ?? 0) * f.price;
+    }
+    return tot;
+  }
+
+  Map<String, dynamic> toJson() => {
+        'tableId': tableId,
+        'tableName': tableName,
+        'roomName': roomName,
+        'covers': covers,
+        'formulaCounts': formulaCounts,
+        'lines': lines.map((e) => e.toJson()).toList(),
+        'sentCourses': sentCourses.toList(),
+      };
+
+  factory OpenLunchTableTab.fromJson(Map<String, dynamic> j) => OpenLunchTableTab(
+        tableId: j['tableId'] ?? '',
+        tableName: j['tableName'] ?? '',
+        roomName: j['roomName'] ?? '',
+        covers: j['covers'] ?? 2,
+        formulaCounts: Map<String, int>.from(j['formulaCounts'] ?? {}),
+        lines: (j['lines'] as List? ?? [])
+            .map((e) => TableOrderLine.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+        sentCourses: Set<int>.from(j['sentCourses'] ?? []),
+      );
+}
+
 class PosConfig {
   static const List<String> weekDays = [
     'Lunedì',

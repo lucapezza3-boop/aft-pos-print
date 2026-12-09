@@ -51,15 +51,10 @@ class _OrdersTabState extends State<OrdersTab> {
   final _quickStandaloneNoteCtrl = TextEditingController();
   String _quickNoteDept = 'cucina';
 
-  // Stato Menù Pranzo
+  // Stato Menù Pranzo (persistente per tavolo con riepilogo tavoli aperti)
+  Map<String, OpenLunchTableTab> _openLunchTables = {};
   String? _lunchSelectedTableId;
-  int _lunchCovers = 2;
-  final Map<String, int> _lunchFormulaCounts = {};
-  final Map<String, int> _lunchDishCounts = {};
-  final Map<String, String> _lunchDishNotes = {};
   final _lunchGeneralNoteCtrl = TextEditingController();
-  String? _lastLunchTableSent;
-  final Set<int> _lunchSentCoursesForTable = {};
 
   // Stato Asporto Persistente
   Map<String, TakeawayTab> _openTakeaways = {};
@@ -78,8 +73,6 @@ class _OrdersTabState extends State<OrdersTab> {
   }
 
   int _courseForCategory(String category) {
-    // 1ª Portata: Antipasti, Primi, Pizze, Bibite, Caffetteria
-    // 2ª Portata: Secondi, Contorni, Dolci
     if (category == 'Secondi' || category == 'Contorni' || category == 'Dolci') {
       return 2;
     }
@@ -115,8 +108,10 @@ class _OrdersTabState extends State<OrdersTab> {
     if (savedDay != todayKey) {
       await prefs.setString('active_business_day', todayKey);
       await prefs.remove('open_tables_map');
+      await prefs.remove('open_lunch_tables_map');
       await prefs.remove('open_takeaways_map');
       _openTables = {};
+      _openLunchTables = {};
       _openTakeaways = {};
       widget.onOrdersUpdated([]);
       setState(() {});
@@ -130,6 +125,14 @@ class _OrdersTabState extends State<OrdersTab> {
       final decoded = Map<String, dynamic>.from(jsonDecode(rawTables));
       _openTables = decoded.map(
         (k, v) => MapEntry(k, OpenTableTab.fromJson(Map<String, dynamic>.from(v))),
+      );
+    }
+
+    final rawLunch = prefs.getString('open_lunch_tables_map');
+    if (rawLunch != null) {
+      final decoded = Map<String, dynamic>.from(jsonDecode(rawLunch));
+      _openLunchTables = decoded.map(
+        (k, v) => MapEntry(k, OpenLunchTableTab.fromJson(Map<String, dynamic>.from(v))),
       );
     }
 
@@ -166,6 +169,16 @@ class _OrdersTabState extends State<OrdersTab> {
     setState(() {});
   }
 
+  Future<void> _saveOpenLunchTables() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('active_business_day', DateFormat('yyyy-MM-dd').format(DateTime.now()));
+    await prefs.setString(
+      'open_lunch_tables_map',
+      jsonEncode(_openLunchTables.map((k, v) => MapEntry(k, v.toJson()))),
+    );
+    setState(() {});
+  }
+
   Future<void> _saveOpenTakeaways() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('active_business_day', DateFormat('yyyy-MM-dd').format(DateTime.now()));
@@ -174,6 +187,95 @@ class _OrdersTabState extends State<OrdersTab> {
       jsonEncode(_openTakeaways.map((k, v) => MapEntry(k, v.toJson()))),
     );
     setState(() {});
+  }
+
+  Future<int?> _askPrecontoSplitDialog(int defaultCovers) async {
+    int splitPeople = defaultCovers > 1 ? defaultCovers : 2;
+    final ctrl = TextEditingController(text: '$splitPeople');
+
+    return showDialog<int>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: const Text('Modalità Stampa Preconto'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              FilledButton.icon(
+                onPressed: () => Navigator.pop(ctx, 1),
+                icon: const Icon(Icons.receipt_long),
+                label: const Text('Stampa Conto Unico'),
+              ),
+              const SizedBox(height: 14),
+              const Divider(),
+              const SizedBox(height: 8),
+              const Text(
+                'Oppure dividi il conto alla romana:',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.remove_circle_outline),
+                    onPressed: () {
+                      if (splitPeople > 2) {
+                        setDlg(() {
+                          splitPeople--;
+                          ctrl.text = '$splitPeople';
+                        });
+                      }
+                    },
+                  ),
+                  SizedBox(
+                    width: 80,
+                    child: TextField(
+                      controller: ctrl,
+                      textAlign: TextAlign.center,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Persone',
+                        isDense: true,
+                        border: OutlineInputBorder(),
+                      ),
+                      onChanged: (v) {
+                        final parsed = int.tryParse(v.trim());
+                        if (parsed != null && parsed >= 2) {
+                          splitPeople = parsed;
+                        }
+                      },
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.add_circle_outline),
+                    onPressed: () {
+                      setDlg(() {
+                        splitPeople++;
+                        ctrl.text = '$splitPeople';
+                      });
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              FilledButton.tonalIcon(
+                onPressed: () {
+                  final n = int.tryParse(ctrl.text.trim()) ?? splitPeople;
+                  Navigator.pop(ctx, n < 2 ? 2 : n);
+                },
+                icon: const Icon(Icons.group),
+                label: Text('Stampa Conto Separato ($splitPeople pers.)'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, null), child: const Text('Annulla')),
+          ],
+        ),
+      ),
+    );
   }
 
   void _toggleFavoriteProduct(PosProduct prod, [bool? forceValue]) {
@@ -323,11 +425,6 @@ class _OrdersTabState extends State<OrdersTab> {
     );
   }
 
-  /// Finestra di scelta invio:
-  /// - 'course1' = Invia 1ª Portata (Primi, Antipasti, Pizze, Bibite)
-  /// - 'course2' = Invia 2ª Portata (Secondi, Contorni, Dolci)
-  /// - 'all' = Invia Tutto Insieme
-  /// - 'silent' = Invia senza stampare (segna come inviato senza carta)
   Future<String?> _askSendModeDialog({
     required bool hasCourse1Unprinted,
     required bool hasCourse2Unprinted,
@@ -428,7 +525,6 @@ class _OrdersTabState extends State<OrdersTab> {
               ),
             ),
             OutlinedButton.icon(
-              // Cliccabile SOLO se ci sono articoli nuovi non ancora registrati senza stampa
               onPressed: hasBrandNewItems ? () => Navigator.pop(ctx, 'silent') : null,
               icon: const Icon(Icons.print_disabled),
               label: Text(hasBrandNewItems
@@ -472,7 +568,6 @@ class _OrdersTabState extends State<OrdersTab> {
     );
     if (choice == null) return;
 
-    // Invia senza stampare: segna come silentQty SOLO i pezzi nuovi, lasciandoli comunque stampabili in futuro
     if (choice == 'silent') {
       for (final l in brandNew) {
         l.silentQty = (l.qty - l.sentQty).clamp(0, 999);
@@ -574,6 +669,9 @@ class _OrdersTabState extends State<OrdersTab> {
     }
     final tab = _openTables[_selectedTableId]!;
     final isQuick = _selectedTableId == _quickBarId;
+    final splitCount = await _askPrecontoSplitDialog(isQuick ? 2 : tab.covers);
+    if (splitCount == null) return;
+
     try {
       await EscPosService.printPreconto(
         printer: widget.getPrinterByRole('default'),
@@ -586,8 +684,11 @@ class _OrdersTabState extends State<OrdersTab> {
             .map((l) => {'qty': l.qty, 'name': l.name, 'total': l.total})
             .toList(),
         waiterName: _activeWaiter?.name ?? tab.waiterName,
+        splitCount: splitCount,
       );
-      widget.onNotify('Preconto / Riepilogo stampato per ${tab.tableName}!');
+      widget.onNotify(splitCount > 1
+          ? 'Preconto diviso per $splitCount persone stampato per ${tab.tableName}!'
+          : 'Preconto stampato per ${tab.tableName}!');
     } catch (e) {
       widget.onNotify('Errore stampa preconto: $e', error: true);
     }
@@ -624,7 +725,6 @@ class _OrdersTabState extends State<OrdersTab> {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        // Barra superiore: Nome Ristorante + Switch 3 Modalità + Cameriere + Modifica Schermata + Gestione
         Container(
           color: Theme.of(context).colorScheme.surfaceContainerHighest,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -899,7 +999,6 @@ class _OrdersTabState extends State<OrdersTab> {
     double tableGrandTotal,
     bool isQuickBar,
   ) {
-    // Tendina con SOLO i tavoli reali (Conto Veloce separato a sinistra)
     final tableItems = widget.posConfig.tables.map((t) {
       final r = widget.posConfig.rooms.firstWhere(
         (rm) => rm.id == t.roomId,
@@ -916,7 +1015,6 @@ class _OrdersTabState extends State<OrdersTab> {
 
     return Column(
       children: [
-        // Barra superiore operativa: [Conto Veloce] a sinistra + [Selettore Tavoli] + Coperti + Preconto + Chiudi
         Container(
           padding: const EdgeInsets.all(10),
           color: Colors.white,
@@ -925,7 +1023,6 @@ class _OrdersTabState extends State<OrdersTab> {
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              // Pulsante dedicato Conto Veloce a sinistra del selettore tavoli
               isQuickBar
                   ? FilledButton.icon(
                       style: FilledButton.styleFrom(
@@ -944,8 +1041,6 @@ class _OrdersTabState extends State<OrdersTab> {
                       icon: const Icon(Icons.flash_on, size: 18, color: Colors.orange),
                       label: const Text('Conto Veloce', style: TextStyle(fontWeight: FontWeight.bold)),
                     ),
-
-              // Selettore esclusivamente per i Tavoli
               SizedBox(
                 width: 225,
                 child: DropdownButtonFormField<String>(
@@ -966,7 +1061,6 @@ class _OrdersTabState extends State<OrdersTab> {
                   },
                 ),
               ),
-
               if (!isQuickBar)
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -1004,7 +1098,6 @@ class _OrdersTabState extends State<OrdersTab> {
                     ],
                   ),
                 ),
-
               FilledButton.tonalIcon(
                 onPressed: _printTablePreconto,
                 icon: const Icon(Icons.receipt),
@@ -1197,6 +1290,9 @@ class _OrdersTabState extends State<OrdersTab> {
                         itemBuilder: (_, idx) {
                           final line = activeTab.lines[idx];
                           final courseBadge = line.course == 2 ? ' [2ª]' : ' [1ª]';
+                          final statusStr = line.brandNewQty > 0
+                              ? ' (NUOVO: ${line.brandNewQty})'
+                              : (line.sentQty > 0 ? ' [Inviato]' : ' [Senza stampa]');
                           return Row(
                             children: [
                               IconButton(
@@ -1220,7 +1316,7 @@ class _OrdersTabState extends State<OrdersTab> {
                               Text('${line.qty}x ', style: const TextStyle(fontWeight: FontWeight.bold)),
                               Expanded(
                                 child: Text(
-                                  '${line.name}$courseBadge${line.note.isNotEmpty ? " [${line.note}]" : ""}${line.unsentQty > 0 ? " (NUOVO: ${line.unsentQty})" : (line.sentQty > 0 ? " [Inviato]" : " [Registrato]")}',
+                                  '${line.name}$courseBadge${line.note.isNotEmpty ? " [${line.note}]" : ""}$statusStr',
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),
@@ -1350,348 +1446,587 @@ class _OrdersTabState extends State<OrdersTab> {
   }
 
   // ==========================================================================
-  // MODALITÀ 2: MENÙ PRANZO (CON SCELTA 1ª / 2ª PORTATA / TUTTO / SENZA STAMPA)
+  // MODALITÀ 2: MENÙ PRANZO CON TAVOLI APERTI, PRECONTO E CHIUSURA TAVOLO
   // ==========================================================================
+  OpenLunchTableTab _getOrCreateLunchTab(String tableId) {
+    final table = widget.posConfig.tables.firstWhere(
+      (t) => t.id == tableId,
+      orElse: () => RestaurantTable(id: tableId, roomId: 'r1', name: 'Tavolo Pranzo'),
+    );
+    final room = widget.posConfig.rooms.firstWhere(
+      (r) => r.id == table.roomId,
+      orElse: () => DiningRoom(id: 'r1', name: 'Sala'),
+    );
+    return _openLunchTables.putIfAbsent(
+      tableId,
+      () => OpenLunchTableTab(
+        tableId: tableId,
+        tableName: table.name,
+        roomName: room.name,
+        covers: 2,
+      ),
+    );
+  }
+
+  Future<void> _printLunchPreconto(OpenLunchTableTab tab) async {
+    final formulaLines = <Map<String, dynamic>>[];
+    for (final f in widget.posConfig.lunchFormulas) {
+      final cnt = tab.formulaCounts[f.id] ?? 0;
+      if (cnt > 0) {
+        formulaLines.add({
+          'qty': cnt,
+          'name': f.name,
+          'total': cnt * f.price,
+        });
+      }
+    }
+    if (formulaLines.isEmpty) {
+      widget.onNotify('Seleziona almeno una formula/pacchetto pranzo per stampare il preconto.', error: true);
+      return;
+    }
+
+    final splitCount = await _askPrecontoSplitDialog(tab.covers);
+    if (splitCount == null) return;
+
+    try {
+      await EscPosService.printPreconto(
+        printer: widget.getPrinterByRole('default'),
+        restaurantName: widget.posConfig.restaurantName,
+        tableName: '${tab.tableName} (PRANZO)',
+        roomName: tab.roomName,
+        covers: tab.covers,
+        coverPrice: 0.0,
+        lines: formulaLines,
+        waiterName: _activeWaiter?.name ?? '',
+        splitCount: splitCount,
+      );
+      widget.onNotify('Preconto Menù Pranzo stampato per ${tab.tableName}!');
+    } catch (e) {
+      widget.onNotify('Errore stampa preconto pranzo: $e', error: true);
+    }
+  }
+
+  Future<void> _confirmAndCloseLunchTable(String tableId) async {
+    final tab = _openLunchTables[tableId];
+    if (tab == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Chiudi Tavolo Menù Pranzo'),
+        content: Text('Sei sicuro di voler chiudere il tavolo pranzo "${tab.tableName}" e azzerare il conto?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annulla')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Sì, Chiudi Tavolo'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      _openLunchTables.remove(tableId);
+      await _saveOpenLunchTables();
+      widget.onNotify('Tavolo pranzo "${tab.tableName}" chiuso.');
+    }
+  }
+
   Widget _buildLunchMenuWorkspace() {
     final activeDay = _effectiveLunchDay;
     final sections = ['Primi', 'Secondi', 'Contorni', 'Bibite & Caffè'];
-    double lunchTotal = 0;
-    for (final f in widget.posConfig.lunchFormulas) {
-      lunchTotal += (_lunchFormulaCounts[f.id] ?? 0) * f.price;
-    }
 
     final validLunchTable = widget.posConfig.tables.any((t) => t.id == _lunchSelectedTableId)
-        ? _lunchSelectedTableId
-        : (widget.posConfig.tables.isNotEmpty ? widget.posConfig.tables.first.id : null);
+        ? _lunchSelectedTableId!
+        : (widget.posConfig.tables.isNotEmpty ? widget.posConfig.tables.first.id : 't_lunch_1');
 
-    return Padding(
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        children: [
-          Wrap(
-            spacing: 12,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              SizedBox(
-                width: 215,
-                child: DropdownButtonFormField<String>(
-                  value: validLunchTable,
-                  decoration: const InputDecoration(labelText: 'Tavolo Ristorante', isDense: true, border: OutlineInputBorder()),
-                  items: widget.posConfig.tables.map((t) {
-                    final r = widget.posConfig.rooms.firstWhere(
-                      (rm) => rm.id == t.roomId,
-                      orElse: () => DiningRoom(id: '', name: ''),
-                    );
-                    return DropdownMenuItem(value: t.id, child: Text('${t.name} (${r.name})'));
-                  }).toList(),
-                  onChanged: (v) {
-                    setState(() {
-                      _lunchSelectedTableId = v;
-                      if (_lastLunchTableSent != v) {
-                        _lunchSentCoursesForTable.clear();
-                        _lastLunchTableSent = v;
-                      }
-                    });
-                  },
-                ),
-              ),
-              const Chip(
-                avatar: Icon(Icons.restaurant_menu, size: 16),
-                label: Text('Menù del giorno', style: TextStyle(fontWeight: FontWeight.bold)),
-              ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.people, size: 18),
-                  const SizedBox(width: 4),
-                  const Text('Persone:', style: TextStyle(fontWeight: FontWeight.bold)),
-                  IconButton(
-                    icon: const Icon(Icons.remove_circle_outline),
-                    onPressed: () => setState(() {
-                      if (_lunchCovers > 1) _lunchCovers--;
-                    }),
-                  ),
-                  Text('$_lunchCovers', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                  IconButton(
-                    icon: const Icon(Icons.add_circle_outline),
-                    onPressed: () => setState(() => _lunchCovers++),
-                  ),
-                ],
-              ),
-              Text('Totale Menù Fisso: EUR ${lunchTotal.toStringAsFixed(2)}',
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0F62FE))),
-            ],
-          ),
-          const SizedBox(height: 8),
+    final activeLunchTab = _openLunchTables[validLunchTable];
+    final currentCovers = activeLunchTab?.covers ?? 2;
+    final lunchTotal = activeLunchTab?.totalWithFormulas(widget.posConfig.lunchFormulas) ?? 0.0;
 
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: Colors.blue.withValues(alpha: 0.06),
-              borderRadius: BorderRadius.circular(8),
-            ),
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          flex: 3,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Seleziona Formule / Pacchetti scelti al tavolo (anche combinabili tra loro):',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                const SizedBox(height: 6),
                 Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: widget.posConfig.lunchFormulas.map((f) {
-                    final cnt = _lunchFormulaCounts[f.id] ?? 0;
-                    return Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: cnt > 0 ? Theme.of(context).colorScheme.primaryContainer : Colors.white,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: Colors.grey.shade400),
+                  spacing: 10,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    SizedBox(
+                      width: 215,
+                      child: DropdownButtonFormField<String>(
+                        value: validLunchTable,
+                        decoration: const InputDecoration(labelText: 'Tavolo Ristorante', isDense: true, border: OutlineInputBorder()),
+                        items: widget.posConfig.tables.map((t) {
+                          final r = widget.posConfig.rooms.firstWhere(
+                            (rm) => rm.id == t.roomId,
+                            orElse: () => DiningRoom(id: '', name: ''),
+                          );
+                          return DropdownMenuItem(value: t.id, child: Text('${t.name} (${r.name})'));
+                        }).toList(),
+                        onChanged: (v) {
+                          if (v != null) setState(() => _lunchSelectedTableId = v);
+                        },
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text('${f.name} (EUR ${f.price.toStringAsFixed(2)})',
-                              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
-                          IconButton(
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(),
-                            icon: const Icon(Icons.remove_circle_outline, size: 18),
-                            onPressed: () => setState(() {
-                              if (cnt > 0) _lunchFormulaCounts[f.id] = cnt - 1;
-                            }),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 6),
-                            child: Text('$cnt', style: const TextStyle(fontWeight: FontWeight.bold)),
-                          ),
-                          IconButton(
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(),
-                            icon: const Icon(Icons.add_circle, size: 18, color: Color(0xFF0F62FE)),
-                            onPressed: () => setState(() => _lunchFormulaCounts[f.id] = cnt + 1),
-                          ),
-                        ],
+                    ),
+                    const Chip(
+                      avatar: Icon(Icons.restaurant_menu, size: 16),
+                      label: Text('Menù del giorno', style: TextStyle(fontWeight: FontWeight.bold)),
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.people, size: 18),
+                        const SizedBox(width: 4),
+                        const Text('Persone:', style: TextStyle(fontWeight: FontWeight.bold)),
+                        IconButton(
+                          icon: const Icon(Icons.remove_circle_outline),
+                          onPressed: () {
+                            final tab = _getOrCreateLunchTab(validLunchTable);
+                            if (tab.covers > 1) tab.covers--;
+                            _saveOpenLunchTables();
+                          },
+                        ),
+                        Text('$currentCovers', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                        IconButton(
+                          icon: const Icon(Icons.add_circle_outline),
+                          onPressed: () {
+                            final tab = _getOrCreateLunchTab(validLunchTable);
+                            tab.covers++;
+                            _saveOpenLunchTables();
+                          },
+                        ),
+                      ],
+                    ),
+                    if (activeLunchTab != null) ...[
+                      FilledButton.tonalIcon(
+                        onPressed: () => _printLunchPreconto(activeLunchTab),
+                        icon: const Icon(Icons.receipt),
+                        label: const Text('Preconto Pranzo'),
                       ),
-                    );
-                  }).toList(),
+                      OutlinedButton.icon(
+                        onPressed: () => _confirmAndCloseLunchTable(validLunchTable),
+                        icon: const Icon(Icons.check_circle_outline, color: Colors.red),
+                        label: const Text('Chiudi Tavolo'),
+                      ),
+                    ],
+                    Text('Totale: EUR ${lunchTotal.toStringAsFixed(2)}',
+                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0F62FE))),
+                  ],
+                ),
+                const SizedBox(height: 8),
+
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.blue.withValues(alpha: 0.06),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Seleziona Formule / Pacchetti scelti al tavolo (anche combinabili tra loro):',
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: widget.posConfig.lunchFormulas.map((f) {
+                          final cnt = activeLunchTab?.formulaCounts[f.id] ?? 0;
+                          return Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: cnt > 0 ? Theme.of(context).colorScheme.primaryContainer : Colors.white,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: Colors.grey.shade400),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text('${f.name} (EUR ${f.price.toStringAsFixed(2)})',
+                                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                                IconButton(
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(),
+                                  icon: const Icon(Icons.remove_circle_outline, size: 18),
+                                  onPressed: () {
+                                    final tab = _getOrCreateLunchTab(validLunchTable);
+                                    if ((tab.formulaCounts[f.id] ?? 0) > 0) {
+                                      tab.formulaCounts[f.id] = (tab.formulaCounts[f.id] ?? 0) - 1;
+                                      _saveOpenLunchTables();
+                                    }
+                                  },
+                                ),
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                                  child: Text('$cnt', style: const TextStyle(fontWeight: FontWeight.bold)),
+                                ),
+                                IconButton(
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(),
+                                  icon: const Icon(Icons.add_circle, size: 18, color: Color(0xFF0F62FE)),
+                                  onPressed: () {
+                                    final tab = _getOrCreateLunchTab(validLunchTable);
+                                    tab.formulaCounts[f.id] = (tab.formulaCounts[f.id] ?? 0) + 1;
+                                    _saveOpenLunchTables();
+                                  },
+                                ),
+                              ],
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+
+                Expanded(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: sections.map((sec) {
+                      final items = widget.posConfig.lunchEntries
+                          .where((e) => e.dayOfWeek == activeDay && e.section == sec)
+                          .toList();
+                      return Expanded(
+                        child: Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(8),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Text(sec.toUpperCase(), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                                const Divider(),
+                                Expanded(
+                                  child: ListView.builder(
+                                    itemCount: items.length,
+                                    itemBuilder: (_, idx) {
+                                      final item = items[idx];
+                                      final lineIdx = activeLunchTab?.lines.indexWhere((l) => l.productId == item.id) ?? -1;
+                                      final existingLine = (lineIdx >= 0 && activeLunchTab != null) ? activeLunchTab.lines[lineIdx] : null;
+                                      final q = existingLine?.qty ?? 0;
+                                      final sentQ = existingLine?.sentQty ?? 0;
+                                      final dNote = existingLine?.note ?? '';
+
+                                      return Padding(
+                                        padding: const EdgeInsets.symmetric(vertical: 2),
+                                        child: Row(
+                                          children: [
+                                            Expanded(
+                                              child: Text(
+                                                '${item.name}${dNote.isNotEmpty ? " [$dNote]" : ""}${sentQ > 0 ? " (inv:$sentQ)" : ""}',
+                                                style: TextStyle(
+                                                  fontWeight: FontWeight.w600,
+                                                  fontSize: 12,
+                                                  color: sentQ > 0 && sentQ == q ? Colors.green.shade800 : null,
+                                                ),
+                                              ),
+                                            ),
+                                            IconButton(
+                                              padding: EdgeInsets.zero,
+                                              constraints: const BoxConstraints(),
+                                              icon: Icon(Icons.edit_note, size: 18, color: dNote.isNotEmpty ? Colors.deepOrange : Colors.grey),
+                                              onPressed: () async {
+                                                final res = await _editNoteDialog(item.name, dNote);
+                                                if (res != null) {
+                                                  final tab = _getOrCreateLunchTab(validLunchTable);
+                                                  final lIdx = tab.lines.indexWhere((l) => l.productId == item.id);
+                                                  if (lIdx >= 0) {
+                                                    tab.lines[lIdx].note = res;
+                                                  } else {
+                                                    tab.lines.add(TableOrderLine(
+                                                      id: 'ln_${DateTime.now().microsecondsSinceEpoch}',
+                                                      productId: item.id,
+                                                      name: item.name,
+                                                      price: 0,
+                                                      department: item.department,
+                                                      course: (sec == 'Secondi' || sec == 'Contorni') ? 2 : 1,
+                                                      qty: 1,
+                                                      note: res,
+                                                    ));
+                                                  }
+                                                  _saveOpenLunchTables();
+                                                }
+                                              },
+                                            ),
+                                            IconButton(
+                                              padding: EdgeInsets.zero,
+                                              constraints: const BoxConstraints(),
+                                              icon: const Icon(Icons.remove_circle_outline, size: 18),
+                                              onPressed: () {
+                                                final tab = _openLunchTables[validLunchTable];
+                                                if (tab == null) return;
+                                                final lIdx = tab.lines.indexWhere((l) => l.productId == item.id);
+                                                if (lIdx >= 0) {
+                                                  if (tab.lines[lIdx].qty > 1) {
+                                                    tab.lines[lIdx].qty--;
+                                                    if (tab.lines[lIdx].sentQty > tab.lines[lIdx].qty) {
+                                                      tab.lines[lIdx].sentQty = tab.lines[lIdx].qty;
+                                                    }
+                                                  } else {
+                                                    tab.lines.removeAt(lIdx);
+                                                  }
+                                                  _saveOpenLunchTables();
+                                                }
+                                              },
+                                            ),
+                                            Padding(
+                                              padding: const EdgeInsets.symmetric(horizontal: 4),
+                                              child: Text('$q', style: const TextStyle(fontWeight: FontWeight.bold)),
+                                            ),
+                                            IconButton(
+                                              padding: EdgeInsets.zero,
+                                              constraints: const BoxConstraints(),
+                                              icon: const Icon(Icons.add_circle, size: 18, color: Color(0xFF0F62FE)),
+                                              onPressed: () {
+                                                final tab = _getOrCreateLunchTab(validLunchTable);
+                                                final lIdx = tab.lines.indexWhere((l) => l.productId == item.id);
+                                                if (lIdx >= 0) {
+                                                  tab.lines[lIdx].qty++;
+                                                } else {
+                                                  tab.lines.add(TableOrderLine(
+                                                    id: 'ln_${DateTime.now().microsecondsSinceEpoch}',
+                                                    productId: item.id,
+                                                    name: item.name,
+                                                    price: 0,
+                                                    department: item.department,
+                                                    course: (sec == 'Secondi' || sec == 'Contorni') ? 2 : 1,
+                                                    qty: 1,
+                                                  ));
+                                                }
+                                                _saveOpenLunchTables();
+                                              },
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _lunchGeneralNoteCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Nota generale comanda pranzo (inviabile anche da sola senza cliccare piatti)',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    FilledButton.icon(
+                      onPressed: () async {
+                        final tab = _getOrCreateLunchTab(validLunchTable);
+                        final unprinted = tab.lines.where((l) => l.unprintedQty > 0).toList();
+                        final brandNew = tab.lines.where((l) => l.brandNewQty > 0).toList();
+                        final note = _lunchGeneralNoteCtrl.text.trim();
+
+                        final hasC1 = unprinted.any((l) => l.course == 1);
+                        final hasC2 = unprinted.any((l) => l.course == 2);
+                        final c1Sent = tab.lines.any((l) => l.course == 1 && l.sentQty > 0);
+                        final c2Sent = tab.lines.any((l) => l.course == 2 && l.sentQty > 0);
+
+                        if (unprinted.isEmpty && note.isEmpty && !c1Sent && !c2Sent) {
+                          widget.onNotify('Seleziona almeno una portata o scrivi una nota da mandare.', error: true);
+                          return;
+                        }
+
+                        final choice = await _askSendModeDialog(
+                          hasCourse1Unprinted: hasC1,
+                          hasCourse2Unprinted: hasC2,
+                          course1AlreadyPrinted: c1Sent,
+                          course2AlreadyPrinted: c2Sent,
+                          hasBrandNewItems: brandNew.isNotEmpty,
+                          hasOlderUnprintedItems: tab.lines.any((l) => l.silentQty > 0 && l.unprintedQty > 0),
+                        );
+                        if (choice == null) return;
+
+                        if (choice == 'silent') {
+                          for (final l in brandNew) {
+                            l.silentQty = (l.qty - l.sentQty).clamp(0, 999);
+                          }
+                          _lunchGeneralNoteCtrl.clear();
+                          await _saveOpenLunchTables();
+                          widget.onNotify('Comanda pranzo registrata senza stampare.');
+                          return;
+                        }
+
+                        List<TableOrderLine> targetLines;
+                        String courseTag = '';
+                        bool isReprint = false;
+                        if (choice == 'additions') {
+                          targetLines = brandNew;
+                          courseTag = ' [AGGIUNTA]';
+                        } else if (choice == 'course1') {
+                          courseTag = ' [1ª PORTATA]';
+                          if (hasC1) {
+                            targetLines = unprinted.where((l) => l.course == 1).toList();
+                          } else {
+                            targetLines = tab.lines.where((l) => l.course == 1 && l.sentQty > 0).toList();
+                            isReprint = true;
+                          }
+                        } else if (choice == 'course2') {
+                          courseTag = ' [2ª PORTATA]';
+                          if (hasC2) {
+                            targetLines = unprinted.where((l) => l.course == 2).toList();
+                          } else {
+                            targetLines = tab.lines.where((l) => l.course == 2 && l.sentQty > 0).toList();
+                            isReprint = true;
+                          }
+                        } else {
+                          targetLines = unprinted.isNotEmpty ? unprinted : tab.lines.where((l) => l.sentQty > 0).toList();
+                          if (unprinted.isEmpty) isReprint = true;
+                        }
+
+                        final selectedItems = targetLines
+                            .map((l) => OrderItem(
+                                  id: l.id,
+                                  name: l.name,
+                                  qty: isReprint ? l.sentQty : (choice == 'additions' ? l.brandNewQty : l.unprintedQty),
+                                  department: l.department,
+                                  note: l.note,
+                                ))
+                            .toList();
+
+                        final chosenFormulas = <String>[];
+                        for (final f in widget.posConfig.lunchFormulas) {
+                          final cnt = tab.formulaCounts[f.id] ?? 0;
+                          if (cnt > 0) chosenFormulas.add('${cnt}x ${f.name}');
+                        }
+
+                        try {
+                          if (selectedItems.isEmpty && note.isNotEmpty) {
+                            await EscPosService.printStandaloneNote(
+                              printer: widget.getPrinterByRole('cucina'),
+                              deptTitle: 'CUCINA - MENU PRANZO',
+                              tableOrCustomer: '${tab.tableName} (${tab.covers} pers.)',
+                              noteText: note,
+                              waiterName: _activeWaiter?.name ?? '',
+                            );
+                          } else {
+                            final kOrder = KitchenOrder(
+                              id: DateTime.now().millisecondsSinceEpoch.toString(),
+                              tableOrCustomer: '${tab.tableName} (${tab.covers} pers.)$courseTag',
+                              waiterName: _activeWaiter?.name ?? '',
+                              generalNote: [
+                                if (chosenFormulas.isNotEmpty) 'Formule: ${chosenFormulas.join(", ")}',
+                                if (note.isNotEmpty) note,
+                              ].join(' | '),
+                              createdAt: DateTime.now(),
+                              items: selectedItems,
+                            );
+                            for (final dept in ['bar', 'cucina']) {
+                              final dItems = selectedItems.where((i) => i.department == dept).toList();
+                              if (dItems.isNotEmpty) {
+                                await EscPosService.printKitchenTicket(
+                                  printer: widget.getPrinterByRole(dept),
+                                  order: kOrder,
+                                  deptItems: dItems,
+                                  deptTitle: '$dept (PRANZO)',
+                                  isUpdate: isReprint,
+                                );
+                              }
+                            }
+                            widget.onOrdersUpdated([kOrder, ...widget.orders]);
+                          }
+                          if (!isReprint) {
+                            for (final l in targetLines) {
+                              l.sentQty = l.qty;
+                              l.silentQty = 0;
+                            }
+                          }
+                          _lunchGeneralNoteCtrl.clear();
+                          await _saveOpenLunchTables();
+                          widget.onNotify('Comanda Menù Pranzo inviata (tavolo salvato nei tavoli aperti)!');
+                        } catch (e) {
+                          widget.onNotify('Errore stampa pranzo: $e', error: true);
+                        }
+                      },
+                      icon: const Icon(Icons.print),
+                      label: const Text('INVIA PRANZO / NOTA'),
+                    ),
+                  ],
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 8),
-
-          Expanded(
-            child: Row(
+        ),
+        const VerticalDivider(width: 1),
+        SizedBox(
+          width: 255,
+          child: Container(
+            color: Colors.indigo.withValues(alpha: 0.04),
+            padding: const EdgeInsets.all(10),
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: sections.map((sec) {
-                final items = widget.posConfig.lunchEntries
-                    .where((e) => e.dayOfWeek == activeDay && e.section == sec)
-                    .toList();
-                return Expanded(
-                  child: Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(8),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(sec.toUpperCase(), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                          const Divider(),
-                          Expanded(
-                            child: ListView.builder(
-                              itemCount: items.length,
-                              itemBuilder: (_, idx) {
-                                final item = items[idx];
-                                final q = _lunchDishCounts[item.id] ?? 0;
-                                final dNote = _lunchDishNotes[item.id] ?? '';
-                                return Padding(
-                                  padding: const EdgeInsets.symmetric(vertical: 2),
-                                  child: Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          '${item.name}${dNote.isNotEmpty ? " [$dNote]" : ""}',
-                                          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
-                                        ),
-                                      ),
-                                      IconButton(
-                                        padding: EdgeInsets.zero,
-                                        constraints: const BoxConstraints(),
-                                        icon: Icon(Icons.edit_note, size: 18, color: dNote.isNotEmpty ? Colors.deepOrange : Colors.grey),
-                                        onPressed: () async {
-                                          final res = await _editNoteDialog(item.name, dNote);
-                                          if (res != null) setState(() => _lunchDishNotes[item.id] = res);
-                                        },
-                                      ),
-                                      IconButton(
-                                        padding: EdgeInsets.zero,
-                                        constraints: const BoxConstraints(),
-                                        icon: const Icon(Icons.remove_circle_outline, size: 18),
-                                        onPressed: () => setState(() {
-                                          if (q > 0) _lunchDishCounts[item.id] = q - 1;
-                                        }),
-                                      ),
-                                      Padding(
-                                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                                        child: Text('$q', style: const TextStyle(fontWeight: FontWeight.bold)),
-                                      ),
-                                      IconButton(
-                                        padding: EdgeInsets.zero,
-                                        constraints: const BoxConstraints(),
-                                        icon: const Icon(Icons.add_circle, size: 18, color: Color(0xFF0F62FE)),
-                                        onPressed: () => setState(() => _lunchDishCounts[item.id] = q + 1),
-                                      ),
-                                    ],
-                                  ),
-                                );
-                              },
-                            ),
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.lunch_dining, color: Colors.indigo, size: 18),
+                    const SizedBox(width: 6),
+                    Text('TAVOLI PRANZO APERTI (${_openLunchTables.length})',
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: _openLunchTables.isEmpty
+                      ? const Center(
+                          child: Text(
+                            'Nessun tavolo pranzo aperto.\nSeleziona un tavolo e aggiungi formule o piatti.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: Colors.grey, fontSize: 12),
                           ),
-                        ],
-                      ),
-                    ),
-                  ),
-                );
-              }).toList(),
+                        )
+                      : ListView.builder(
+                          itemCount: _openLunchTables.length,
+                          itemBuilder: (_, i) {
+                            final lt = _openLunchTables.values.elementAt(i);
+                            final tot = lt.totalWithFormulas(widget.posConfig.lunchFormulas);
+                            final isSel = lt.tableId == validLunchTable;
+                            final totalDishes = lt.lines.fold<int>(0, (sum, l) => sum + l.qty);
+                            return Card(
+                              color: isSel ? Theme.of(context).colorScheme.primaryContainer : null,
+                              child: ListTile(
+                                dense: true,
+                                title: Text(lt.tableName, style: const TextStyle(fontWeight: FontWeight.bold)),
+                                subtitle: Text(
+                                  '${lt.roomName} • ${lt.covers} pers. • $totalDishes piatti\nEUR ${tot.toStringAsFixed(2)}',
+                                ),
+                                isThreeLine: true,
+                                trailing: IconButton(
+                                  icon: const Icon(Icons.close, size: 18, color: Colors.red),
+                                  tooltip: 'Chiudi tavolo pranzo',
+                                  onPressed: () => _confirmAndCloseLunchTable(lt.tableId),
+                                ),
+                                onTap: () => setState(() => _lunchSelectedTableId = lt.tableId),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 8),
-
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _lunchGeneralNoteCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Nota generale comanda pranzo (inviabile anche da sola senza cliccare piatti)',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              FilledButton.icon(
-                onPressed: () async {
-                  final tableObj = widget.posConfig.tables.firstWhere(
-                    (t) => t.id == validLunchTable,
-                    orElse: () => RestaurantTable(id: '', roomId: '', name: 'Tavolo Pranzo'),
-                  );
-
-                  final allDayEntries = widget.posConfig.lunchEntries.where((e) => e.dayOfWeek == activeDay).toList();
-                  final c1Entries = allDayEntries.where((e) => (_lunchDishCounts[e.id] ?? 0) > 0 && (e.section == 'Primi' || e.section == 'Bibite & Caffè')).toList();
-                  final c2Entries = allDayEntries.where((e) => (_lunchDishCounts[e.id] ?? 0) > 0 && (e.section == 'Secondi' || e.section == 'Contorni')).toList();
-                  final note = _lunchGeneralNoteCtrl.text.trim();
-
-                  if (c1Entries.isEmpty && c2Entries.isEmpty && note.isEmpty) {
-                    widget.onNotify('Seleziona almeno una portata o scrivi una nota da mandare.', error: true);
-                    return;
-                  }
-
-                  final choice = await _askSendModeDialog(
-                    hasCourse1Unprinted: c1Entries.isNotEmpty,
-                    hasCourse2Unprinted: c2Entries.isNotEmpty,
-                    course1AlreadyPrinted: _lunchSentCoursesForTable.contains(1),
-                    course2AlreadyPrinted: _lunchSentCoursesForTable.contains(2),
-                    hasBrandNewItems: c1Entries.isNotEmpty || c2Entries.isNotEmpty,
-                    hasOlderUnprintedItems: false,
-                  );
-                  if (choice == null) return;
-
-                  if (choice == 'silent') {
-                    setState(() {
-                      _lunchDishCounts.clear();
-                      _lunchDishNotes.clear();
-                      _lunchGeneralNoteCtrl.clear();
-                    });
-                    widget.onNotify('Registrato senza stampare.');
-                    return;
-                  }
-
-                  List<LunchMenuEntry> chosenEntries;
-                  String courseTag = '';
-                  if (choice == 'course1') {
-                    chosenEntries = c1Entries;
-                    courseTag = ' [1ª PORTATA]';
-                    _lunchSentCoursesForTable.add(1);
-                  } else if (choice == 'course2') {
-                    chosenEntries = c2Entries;
-                    courseTag = ' [2ª PORTATA]';
-                    _lunchSentCoursesForTable.add(2);
-                  } else {
-                    chosenEntries = [...c1Entries, ...c2Entries];
-                    _lunchSentCoursesForTable.addAll([1, 2]);
-                  }
-
-                  final selectedItems = chosenEntries
-                      .map((entry) => OrderItem(
-                            id: entry.id,
-                            name: entry.name,
-                            qty: _lunchDishCounts[entry.id] ?? 1,
-                            department: entry.department,
-                            note: _lunchDishNotes[entry.id] ?? '',
-                          ))
-                      .toList();
-
-                  final chosenFormulas = <String>[];
-                  for (final f in widget.posConfig.lunchFormulas) {
-                    final cnt = _lunchFormulaCounts[f.id] ?? 0;
-                    if (cnt > 0) chosenFormulas.add('${cnt}x ${f.name}');
-                  }
-
-                  try {
-                    if (selectedItems.isEmpty && note.isNotEmpty) {
-                      await EscPosService.printStandaloneNote(
-                        printer: widget.getPrinterByRole('cucina'),
-                        deptTitle: 'CUCINA - MENU PRANZO',
-                        tableOrCustomer: '${tableObj.name} ($_lunchCovers pers.)',
-                        noteText: note,
-                        waiterName: _activeWaiter?.name ?? '',
-                      );
-                    } else {
-                      final kOrder = KitchenOrder(
-                        id: DateTime.now().millisecondsSinceEpoch.toString(),
-                        tableOrCustomer: '${tableObj.name} ($_lunchCovers pers.)$courseTag',
-                        waiterName: _activeWaiter?.name ?? '',
-                        generalNote: [
-                          if (chosenFormulas.isNotEmpty) 'Formule: ${chosenFormulas.join(", ")}',
-                          if (note.isNotEmpty) note,
-                        ].join(' | '),
-                        createdAt: DateTime.now(),
-                        items: selectedItems,
-                      );
-                      for (final dept in ['bar', 'cucina']) {
-                        final dItems = selectedItems.where((i) => i.department == dept).toList();
-                        if (dItems.isNotEmpty) {
-                          await EscPosService.printKitchenTicket(
-                            printer: widget.getPrinterByRole(dept),
-                            order: kOrder,
-                            deptItems: dItems,
-                            deptTitle: '$dept (PRANZO)',
-                          );
-                        }
-                      }
-                      widget.onOrdersUpdated([kOrder, ...widget.orders]);
-                    }
-                    setState(() {
-                      for (final e in chosenEntries) {
-                        _lunchDishCounts.remove(e.id);
-                        _lunchDishNotes.remove(e.id);
-                      }
-                      _lunchGeneralNoteCtrl.clear();
-                    });
-                    widget.onNotify('Comanda Menù Pranzo inviata!');
-                  } catch (e) {
-                    widget.onNotify('Errore stampa pranzo: $e', error: true);
-                  }
-                },
-                icon: const Icon(Icons.print),
-                label: const Text('INVIA PRANZO / NOTA'),
-              ),
-            ],
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -1745,7 +2080,7 @@ class _OrdersTabState extends State<OrdersTab> {
   Future<void> _sendUnsentTakeawayItems() async {
     if (_selectedTakeawayId == null || !_openTakeaways.containsKey(_selectedTakeawayId)) return;
     final tab = _openTakeaways[_selectedTakeawayId!]!;
-    final unsent = tab.lines.where((l) => l.unsentQty > 0).toList();
+    final unsent = tab.lines.where((l) => l.unprintedQty > 0).toList();
     final note = _taGeneralNoteCtrl.text.trim();
 
     if (unsent.isEmpty && note.isEmpty) {
@@ -1765,7 +2100,7 @@ class _OrdersTabState extends State<OrdersTab> {
 
     if (choice == 'silent') {
       for (final l in unsent) {
-        l.sentQty = l.qty;
+        l.silentQty = (l.qty - l.sentQty).clamp(0, 999);
       }
       _taGeneralNoteCtrl.clear();
       await _saveOpenTakeaways();
@@ -1781,7 +2116,7 @@ class _OrdersTabState extends State<OrdersTab> {
         .map((l) => OrderItem(
               id: l.id,
               name: l.name,
-              qty: l.unsentQty,
+              qty: l.unprintedQty,
               department: l.department,
               note: l.note,
             ))
@@ -1812,6 +2147,7 @@ class _OrdersTabState extends State<OrdersTab> {
       }
       for (final l in targetLines) {
         l.sentQty = l.qty;
+        l.silentQty = 0;
       }
       _taGeneralNoteCtrl.clear();
       await _saveOpenTakeaways();
@@ -1825,6 +2161,9 @@ class _OrdersTabState extends State<OrdersTab> {
   Future<void> _printTakeawayPreconto() async {
     if (_selectedTakeawayId == null || !_openTakeaways.containsKey(_selectedTakeawayId)) return;
     final tab = _openTakeaways[_selectedTakeawayId!]!;
+    final splitCount = await _askPrecontoSplitDialog(2);
+    if (splitCount == null) return;
+
     try {
       await EscPosService.printPreconto(
         printer: widget.getPrinterByRole('default'),
@@ -1835,6 +2174,7 @@ class _OrdersTabState extends State<OrdersTab> {
         coverPrice: 0.0,
         lines: tab.lines.map((l) => {'qty': l.qty, 'name': l.name, 'total': l.total}).toList(),
         waiterName: _activeWaiter?.name ?? tab.waiterName,
+        splitCount: splitCount,
       );
       widget.onNotify('Preconto Asporto stampato per ${tab.customerName}!');
     } catch (e) {
@@ -1991,6 +2331,7 @@ class _OrdersTabState extends State<OrdersTab> {
                                       onPressed: () {
                                         if (line.qty > 1) {
                                           line.qty--;
+                                          if (line.sentQty > line.qty) line.sentQty = line.qty;
                                         } else {
                                           activeTa.lines.removeAt(idx);
                                         }
@@ -2001,7 +2342,7 @@ class _OrdersTabState extends State<OrdersTab> {
                                     Text('${line.qty}x ', style: const TextStyle(fontWeight: FontWeight.bold)),
                                     Expanded(
                                       child: Text(
-                                        '${line.name}${line.note.isNotEmpty ? " [${line.note}]" : ""}${line.unsentQty > 0 ? " (NUOVO: ${line.unsentQty})" : (line.sentQty > 0 ? " [Inviato]" : " [Registrato]")}',
+                                        '${line.name}${line.note.isNotEmpty ? " [${line.note}]" : ""}${line.unprintedQty > 0 ? " (NUOVO: ${line.unprintedQty})" : " [Inviato]"}',
                                         overflow: TextOverflow.ellipsis,
                                       ),
                                     ),
