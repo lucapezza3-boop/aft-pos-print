@@ -847,16 +847,32 @@ class _PosAdminScreenState extends State<PosAdminScreen> with SingleTickerProvid
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Menù Pranzo Settimanale (senza prezzi singoli - resta salvato ogni settimana)',
+                const Text('Menù Pranzo Settimanale (impostato dal proprietario)',
                     style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                const SizedBox(height: 8),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Cambio automatico giorno dalla data di sistema'),
+                  subtitle: Text(widget.config.autoLunchDay
+                      ? 'Attivo: il Menù Pranzo cambia da solo in base al giorno della settimana'
+                      : 'Disattivato: in sala rimane attivo fisso il giorno selezionato qui sotto'),
+                  value: widget.config.autoLunchDay,
+                  onChanged: (v) {
+                    widget.config.autoLunchDay = v;
+                    _commit();
+                  },
+                ),
+                const SizedBox(height: 6),
                 Wrap(
                   spacing: 6,
                   children: PosConfig.weekDays
                       .map((d) => ChoiceChip(
                             label: Text(d),
                             selected: _selectedLunchDay == d,
-                            onSelected: (_) => setState(() => _selectedLunchDay = d),
+                            onSelected: (_) {
+                              setState(() => _selectedLunchDay = d);
+                              widget.config.manualLunchDay = d;
+                              _commit();
+                            },
                           ))
                       .toList(),
                 ),

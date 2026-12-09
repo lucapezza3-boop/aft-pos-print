@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -188,6 +189,15 @@ class _MainShellState extends State<MainShell> {
     );
   }
 
+  String _formattedItalianDateTime() {
+    final now = DateTime.now();
+    const days = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica'];
+    final dayName = days[(now.weekday - 1).clamp(0, 6)];
+    final dateStr = DateFormat('dd/MM/yyyy').format(now);
+    final timeStr = DateFormat('HH:mm:ss').format(now);
+    return '$dayName $dateStr • $timeStr';
+  }
+
   @override
   Widget build(BuildContext context) {
     final pages = [
@@ -233,7 +243,33 @@ class _MainShellState extends State<MainShell> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('AFT Pos-Print', style: TextStyle(fontWeight: FontWeight.bold)),
+        title: Row(
+          children: [
+            StreamBuilder<int>(
+              stream: Stream.periodic(const Duration(seconds: 1), (x) => x),
+              builder: (_, __) => Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0F62FE).withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.access_time, size: 16, color: Color(0xFF0F62FE)),
+                    const SizedBox(width: 6),
+                    Text(
+                      _formattedItalianDateTime(),
+                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF0F62FE)),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            const Text('AFT Pos-Print', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
+          ],
+        ),
         actions: [
           AnimatedBuilder(
             animation: _sync,

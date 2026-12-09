@@ -242,11 +242,6 @@ class EscPosService {
       ...sizeNormal,
       ...boldOff,
       ..._txt('Data/Ora: $nowStr | ID #${order.id.substring(order.id.length - 4)}\n'),
-      if (order.generalNote.isNotEmpty) ...[
-        ...boldOn,
-        ..._txt('NOTA ORDINE: ${order.generalNote}\n'),
-        ...boldOff,
-      ],
       ..._txt(_divider('-')),
     ];
 
@@ -259,6 +254,17 @@ class EscPosService {
       if (item.note.isNotEmpty) {
         bytes.addAll(_txt('   >> NOTE: ${item.note}\n'));
       }
+    }
+
+    if (order.generalNote.isNotEmpty) {
+      bytes.addAll([
+        ..._txt(_divider('-')),
+        ...boldOn,
+        ...sizeTall,
+        ..._txt('NOTE FINALI: ${order.generalNote}\n'),
+        ...sizeNormal,
+        ...boldOff,
+      ]);
     }
 
     bytes.addAll([

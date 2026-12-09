@@ -261,6 +261,46 @@ class LunchMenuEntry {
       );
 }
 
+class TakeawayTab {
+  String id;
+  String customerName;
+  String pickupTime;
+  String waiterName;
+  DateTime openedAt;
+  List<TableOrderLine> lines;
+
+  TakeawayTab({
+    required this.id,
+    required this.customerName,
+    this.pickupTime = "",
+    this.waiterName = "",
+    required this.openedAt,
+    required this.lines,
+  });
+
+  double get total => lines.fold(0.0, (s, e) => s + e.total);
+
+  Map<String, dynamic> toJson() => {
+        "id": id,
+        "customerName": customerName,
+        "pickupTime": pickupTime,
+        "waiterName": waiterName,
+        "openedAt": openedAt.toIso8601String(),
+        "lines": lines.map((e) => e.toJson()).toList(),
+      };
+
+  factory TakeawayTab.fromJson(Map<String, dynamic> j) => TakeawayTab(
+        id: j["id"] ?? "",
+        customerName: j["customerName"] ?? "Cliente Asporto",
+        pickupTime: j["pickupTime"] ?? "",
+        waiterName: j["waiterName"] ?? "",
+        openedAt: DateTime.tryParse(j["openedAt"] ?? "") ?? DateTime.now(),
+        lines: (j["lines"] as List? ?? [])
+            .map((e) => TableOrderLine.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+      );
+}
+
 class PosConfig {
   static const List<String> weekDays = [
     'Lunedì',
@@ -275,6 +315,8 @@ class PosConfig {
   String restaurantName;
   String adminPin;
   double coverChargePrice;
+  bool autoLunchDay;
+  String manualLunchDay;
   List<WaiterUser> waiters;
   List<DiningRoom> rooms;
   List<RestaurantTable> tables;
@@ -287,6 +329,8 @@ class PosConfig {
     this.restaurantName = 'RISTORANTE AFT VISUAL',
     this.adminPin = '0000',
     this.coverChargePrice = 2.0,
+    this.autoLunchDay = true,
+    this.manualLunchDay = 'Lunedì',
     required this.waiters,
     required this.rooms,
     required this.tables,
@@ -369,6 +413,8 @@ class PosConfig {
         'restaurantName': restaurantName,
         'adminPin': adminPin,
         'coverChargePrice': coverChargePrice,
+        'autoLunchDay': autoLunchDay,
+        'manualLunchDay': manualLunchDay,
         'waiters': waiters.map((e) => e.toJson()).toList(),
         'rooms': rooms.map((e) => e.toJson()).toList(),
         'tables': tables.map((e) => e.toJson()).toList(),
@@ -393,6 +439,8 @@ class PosConfig {
       restaurantName: j['restaurantName'] ?? def.restaurantName,
       adminPin: j['adminPin'] ?? '0000',
       coverChargePrice: (j['coverChargePrice'] as num?)?.toDouble() ?? 2.0,
+      autoLunchDay: j['autoLunchDay'] ?? true,
+      manualLunchDay: j['manualLunchDay'] ?? 'Lunedì',
       waiters: (j['waiters'] as List?)
               ?.map((e) => WaiterUser.fromJson(Map<String, dynamic>.from(e)))
               .toList() ??

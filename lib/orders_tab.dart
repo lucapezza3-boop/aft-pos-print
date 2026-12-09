@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'escpos_service.dart';
 import 'models.dart';
@@ -37,8 +39,9 @@ class _OrdersTabState extends State<OrdersTab> {
 
   int _modeIndex = 0; // 0 = Ristorante, 1 = Menu Pranzo, 2 = Asporto
   WaiterUser? _activeWaiter;
+  Timer? _dayRolloverTimer;
 
-  // Stato Ristorante (memorizzato tra le azioni)
+  // Stato Ristorante (persistente durante la giornata)
   Map<String, OpenTableTab> _openTables = {};
   String _selectedTableId = _quickBarId;
   String _selectedCategory = 'Tutti';
@@ -48,24 +51,32 @@ class _OrdersTabState extends State<OrdersTab> {
 
   // Stato Menù Pranzo
   String? _lunchSelectedTableId;
-  late String _lunchDay;
   int _lunchCovers = 2;
   final Map<String, int> _lunchFormulaCounts = {};
   final Map<String, int> _lunchDishCounts = {};
   final Map<String, String> _lunchDishNotes = {};
   final _lunchGeneralNoteCtrl = TextEditingController();
 
-  // Stato Asporto
-  final _takeawayCustomerCtrl = TextEditingController();
-  final _takeawayTimeCtrl = TextEditingController();
-  final _takeawayNoteCtrl = TextEditingController();
-  final Map<String, int> _takeawayQuantities = {};
-  final Map<String, String> _takeawayItemNotes = {};
+  // Stato Asporto Persistente (più clienti aperti con preconto fino a eliminazione manuale o cambio giorno)
+  Map<String, TakeawayTab> _openTakeaways = {};
+  String? _selectedTakeawayId;
+  String _takeawayCategory = 'Tutti';
+  final _newTaCustomerCtrl = TextEditingController();
+  final _newTaTimeCtrl = TextEditingController();
+  final _taGeneralNoteCtrl = TextEditingController();
+
+  String get _effectiveLunchDay {
+    if (widget.posConfig.autoLunchDay) {
+      final todayIdx = (DateTime.now().weekday - 1).clamp(0, 6);
+      return PosConfig.weekDays[todayIdx];
+    }
+    return widget.posConfig.manualLunchDay;
+  }
 
   @override
   void initState() {
     super.initState();
-    _loadOpenTables();
+    _initDailyState();
     if (widget.posConfig.tables.isNotEmpty) {
       _selectedTableId = widget.posConfig.tables.first.id;
       _lunchSelectedTableId = widget.posConfig.tables.first.id;
@@ -73,28 +84,81 @@ class _OrdersTabState extends State<OrdersTab> {
     if (widget.posConfig.waiters.isNotEmpty) {
       _activeWaiter = widget.posConfig.waiters.first;
     }
-    final todayIdx = (DateTime.now().weekday - 1).clamp(0, 6);
-    _lunchDay = PosConfig.weekDays[todayIdx];
+    _dayRolloverTimer = Timer.periodic(const Duration(minutes: 1), (_) => _checkDailyReset());
   }
 
-  Future<void> _loadOpenTables() async {
+  @override
+  void dispose() {
+    _dayRolloverTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _initDailyState() async {
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString('open_tables_map');
-    if (raw != null) {
-      final decoded = Map<String, dynamic>.from(jsonDecode(raw));
-      setState(() {
-        _openTables = decoded.map(
-          (k, v) => MapEntry(k, OpenTableTab.fromJson(Map<String, dynamic>.from(v))),
-        );
-      });
+    final todayKey = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    final savedDay = prefs.getString('active_business_day') ?? todayKey;
+
+    if (savedDay != todayKey) {
+      // Nuovo giorno: azzera tavoli aperti, clienti asporto aperti e comande del giorno precedente
+      await prefs.setString('active_business_day', todayKey);
+      await prefs.remove('open_tables_map');
+      await prefs.remove('open_takeaways_map');
+      _openTables = {};
+      _openTakeaways = {};
+      widget.onOrdersUpdated([]);
+      setState(() {});
+      return;
+    }
+
+    await prefs.setString('active_business_day', todayKey);
+
+    final rawTables = prefs.getString('open_tables_map');
+    if (rawTables != null) {
+      final decoded = Map<String, dynamic>.from(jsonDecode(rawTables));
+      _openTables = decoded.map(
+        (k, v) => MapEntry(k, OpenTableTab.fromJson(Map<String, dynamic>.from(v))),
+      );
+    }
+
+    final rawTa = prefs.getString('open_takeaways_map');
+    if (rawTa != null) {
+      final decoded = Map<String, dynamic>.from(jsonDecode(rawTa));
+      _openTakeaways = decoded.map(
+        (k, v) => MapEntry(k, TakeawayTab.fromJson(Map<String, dynamic>.from(v))),
+      );
+      if (_openTakeaways.isNotEmpty) {
+        _selectedTakeawayId = _openTakeaways.keys.first;
+      }
+    }
+    setState(() {});
+  }
+
+  Future<void> _checkDailyReset() async {
+    final prefs = await SharedPreferences.getInstance();
+    final todayKey = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    final savedDay = prefs.getString('active_business_day') ?? todayKey;
+    if (savedDay != todayKey) {
+      await _initDailyState();
+      widget.onNotify('Nuovo giorno rilevato: tavoli, asporto e comande del giorno precedente resettati.');
     }
   }
 
   Future<void> _saveOpenTables() async {
     final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('active_business_day', DateFormat('yyyy-MM-dd').format(DateTime.now()));
     await prefs.setString(
       'open_tables_map',
       jsonEncode(_openTables.map((k, v) => MapEntry(k, v.toJson()))),
+    );
+    setState(() {});
+  }
+
+  Future<void> _saveOpenTakeaways() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('active_business_day', DateFormat('yyyy-MM-dd').format(DateTime.now()));
+    await prefs.setString(
+      'open_takeaways_map',
+      jsonEncode(_openTakeaways.map((k, v) => MapEntry(k, v.toJson()))),
     );
     setState(() {});
   }
@@ -260,9 +324,9 @@ class _OrdersTabState extends State<OrdersTab> {
             ))
         .toList();
 
-    final headerNote = [
+    final bottomNote = [
       if (_activeWaiter != null) 'Cameriere: ${_activeWaiter!.name}',
-      if (genNote.isNotEmpty) 'NOTA COMANDA: $genNote',
+      if (genNote.isNotEmpty) genNote,
     ].join(' | ');
 
     final kOrder = KitchenOrder(
@@ -270,7 +334,7 @@ class _OrdersTabState extends State<OrdersTab> {
       tableOrCustomer: _selectedTableId == _quickBarId
           ? 'CONTO VELOCE / BAR'
           : '${tab.tableName} (${tab.roomName}) - Coperti: ${tab.covers}',
-      generalNote: headerNote,
+      generalNote: bottomNote,
       createdAt: DateTime.now(),
       items: orderItems,
     );
@@ -576,7 +640,6 @@ class _OrdersTabState extends State<OrdersTab> {
 
     return Column(
       children: [
-        // Barra Tavolo / Conto Veloce + Coperti + Preconto + Chiudi con conferma
         Container(
           padding: const EdgeInsets.all(10),
           color: Colors.white,
@@ -644,7 +707,6 @@ class _OrdersTabState extends State<OrdersTab> {
           ),
         ),
 
-        // Filtri Categorie
         SizedBox(
           height: 42,
           child: ListView.separated(
@@ -663,7 +725,6 @@ class _OrdersTabState extends State<OrdersTab> {
           ),
         ),
 
-        // Griglia Piatti e Bibite con Foto
         Expanded(
           flex: 3,
           child: GridView.builder(
@@ -714,7 +775,6 @@ class _OrdersTabState extends State<OrdersTab> {
           ),
         ),
 
-        // Nota libera istantanea al reparto (senza dover selezionare articoli)
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
           child: Row(
@@ -772,7 +832,6 @@ class _OrdersTabState extends State<OrdersTab> {
           ),
         ),
 
-        // Riepilogo Comanda Tavolo Corrente (con note per singolo articolo + nota finale comanda)
         Container(
           height: 205,
           decoration: BoxDecoration(
@@ -837,19 +896,13 @@ class _OrdersTabState extends State<OrdersTab> {
                       ),
               ),
               const SizedBox(height: 4),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _orderGeneralNoteCtrl,
-                      decoration: const InputDecoration(
-                        hintText: 'Nota generale in fondo a tutta la comanda (es. Allergie, ordine uscita)...',
-                        isDense: true,
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                  ),
-                ],
+              TextField(
+                controller: _orderGeneralNoteCtrl,
+                decoration: const InputDecoration(
+                  hintText: 'Nota generale in fondo a tutta la comanda (es. Allergie, ordine uscita)...',
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                ),
               ),
               const SizedBox(height: 6),
               Row(
@@ -930,9 +983,10 @@ class _OrdersTabState extends State<OrdersTab> {
   }
 
   // ==========================================================================
-  // MODALITÀ 2: MENÙ PRANZO SETTIMANALE A PREZZO FISSO (SENZA PREZZI SINGOLI)
+  // MODALITÀ 2: MENÙ PRANZO FISSO (GIORNO IMPOSTATO DAL PROPRIETARIO IN GESTIONE)
   // ==========================================================================
   Widget _buildLunchMenuWorkspace() {
+    final activeDay = _effectiveLunchDay;
     final sections = ['Primi', 'Secondi', 'Contorni', 'Bibite & Caffè'];
     double lunchTotal = 0;
     for (final f in widget.posConfig.lunchFormulas) {
@@ -947,14 +1001,13 @@ class _OrdersTabState extends State<OrdersTab> {
       padding: const EdgeInsets.all(12),
       child: Column(
         children: [
-          // Barra superiore: Tavolo reale + Giorno Settimana + Persone + Totale Formule
           Wrap(
-            spacing: 10,
+            spacing: 12,
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               SizedBox(
-                width: 210,
+                width: 215,
                 child: DropdownButtonFormField<String>(
                   value: validLunchTable,
                   decoration: const InputDecoration(labelText: 'Tavolo Ristorante', isDense: true, border: OutlineInputBorder()),
@@ -968,14 +1021,9 @@ class _OrdersTabState extends State<OrdersTab> {
                   onChanged: (v) => setState(() => _lunchSelectedTableId = v),
                 ),
               ),
-              DropdownButton<String>(
-                value: _lunchDay,
-                items: PosConfig.weekDays
-                    .map((d) => DropdownMenuItem(value: d, child: Text('Menù $d', style: const TextStyle(fontWeight: FontWeight.bold))))
-                    .toList(),
-                onChanged: (v) {
-                  if (v != null) setState(() => _lunchDay = v);
-                },
+              Chip(
+                avatar: Icon(widget.posConfig.autoLunchDay ? Icons.auto_awesome : Icons.lock, size: 16),
+                label: Text('Menù del giorno: $activeDay', style: const TextStyle(fontWeight: FontWeight.bold)),
               ),
               Row(
                 mainAxisSize: MainAxisSize.min,
@@ -1002,7 +1050,6 @@ class _OrdersTabState extends State<OrdersTab> {
           ),
           const SizedBox(height: 8),
 
-          // Selettore Formule Prezzo Fisso (es. Completo 15€, Solo Primo 10€, ecc.)
           Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
@@ -1060,13 +1107,12 @@ class _OrdersTabState extends State<OrdersTab> {
           ),
           const SizedBox(height: 8),
 
-          // 4 Colonne Portate del Giorno (SENZA prezzi singoli + possibilità aggiunta rapida al volo)
           Expanded(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: sections.map((sec) {
                 final items = widget.posConfig.lunchEntries
-                    .where((e) => e.dayOfWeek == _lunchDay && e.section == sec)
+                    .where((e) => e.dayOfWeek == activeDay && e.section == sec)
                     .toList();
                 return Expanded(
                   child: Card(
@@ -1075,47 +1121,7 @@ class _OrdersTabState extends State<OrdersTab> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(sec.toUpperCase(), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                              IconButton(
-                                padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints(),
-                                tooltip: 'Aggiungi voce a $sec ($_lunchDay)',
-                                icon: const Icon(Icons.add_box, size: 20, color: Color(0xFF0F62FE)),
-                                onPressed: () {
-                                  final addCtrl = TextEditingController();
-                                  showDialog(
-                                    context: context,
-                                    builder: (ctx) => AlertDialog(
-                                      title: Text('Aggiungi in $sec ($_lunchDay)'),
-                                      content: TextField(controller: addCtrl, autofocus: true, decoration: const InputDecoration(labelText: 'Nome portata/bibita')),
-                                      actions: [
-                                        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
-                                        FilledButton(
-                                          onPressed: () {
-                                            if (addCtrl.text.trim().isEmpty) return;
-                                            widget.posConfig.lunchEntries.add(LunchMenuEntry(
-                                              id: 'l_${DateTime.now().millisecondsSinceEpoch}',
-                                              dayOfWeek: _lunchDay,
-                                              section: sec,
-                                              name: addCtrl.text.trim(),
-                                              department: sec == 'Bibite & Caffè' ? 'bar' : 'cucina',
-                                            ));
-                                            widget.onPosConfigChanged(widget.posConfig);
-                                            Navigator.pop(ctx);
-                                            setState(() {});
-                                          },
-                                          child: const Text('Aggiungi'),
-                                        ),
-                                      ],
-                                    ),
-                                  );
-                                },
-                              ),
-                            ],
-                          ),
+                          Text(sec.toUpperCase(), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                           const Divider(),
                           Expanded(
                             child: ListView.builder(
@@ -1177,7 +1183,6 @@ class _OrdersTabState extends State<OrdersTab> {
           ),
           const SizedBox(height: 8),
 
-          // Nota generale + invio comanda pranzo (anche solo nota senza portate)
           Row(
             children: [
               Expanded(
@@ -1199,7 +1204,7 @@ class _OrdersTabState extends State<OrdersTab> {
                   );
 
                   final selectedItems = <OrderItem>[];
-                  for (final entry in widget.posConfig.lunchEntries.where((e) => e.dayOfWeek == _lunchDay)) {
+                  for (final entry in widget.posConfig.lunchEntries.where((e) => e.dayOfWeek == activeDay)) {
                     final q = _lunchDishCounts[entry.id] ?? 0;
                     if (q > 0) {
                       selectedItems.add(OrderItem(
@@ -1240,7 +1245,7 @@ class _OrdersTabState extends State<OrdersTab> {
                         generalNote: [
                           if (_activeWaiter != null) 'Cam: ${_activeWaiter!.name}',
                           if (chosenFormulas.isNotEmpty) 'Formule: ${chosenFormulas.join(", ")}',
-                          if (note.isNotEmpty) 'NOTA COMANDA: $note',
+                          if (note.isNotEmpty) note,
                         ].join(' | '),
                         createdAt: DateTime.now(),
                         items: selectedItems,
@@ -1280,158 +1285,403 @@ class _OrdersTabState extends State<OrdersTab> {
   }
 
   // ==========================================================================
-  // MODALITÀ 3: ASPORTO (CON LISTINO SEPARATO + NOTE SINGOLE E FINALI)
+  // MODALITÀ 3: ASPORTO PERSISTENTE CON PRECONTO FINO AD ELIMINAZIONE MANUALE
   // ==========================================================================
-  Widget _buildTakeawayWorkspace() {
-    final taList = widget.posConfig.takeawayProducts;
-    double taTotal = 0;
-    for (final p in taList) {
-      taTotal += (_takeawayQuantities[p.id] ?? 0) * p.price;
+  void _createNewTakeawayCustomer() {
+    final name = _newTaCustomerCtrl.text.trim().isEmpty
+        ? 'Cliente Asporto #${_openTakeaways.length + 1}'
+        : _newTaCustomerCtrl.text.trim();
+    final time = _newTaTimeCtrl.text.trim();
+    final id = 'ta_ord_${DateTime.now().millisecondsSinceEpoch}';
+
+    _openTakeaways[id] = TakeawayTab(
+      id: id,
+      customerName: name,
+      pickupTime: time,
+      waiterName: _activeWaiter?.name ?? '',
+      openedAt: DateTime.now(),
+      lines: [],
+    );
+    _selectedTakeawayId = id;
+    _newTaCustomerCtrl.clear();
+    _newTaTimeCtrl.clear();
+    _saveOpenTakeaways();
+  }
+
+  void _addProductToTakeaway(PosProduct prod) {
+    if (_selectedTakeawayId == null || !_openTakeaways.containsKey(_selectedTakeawayId)) {
+      _createNewTakeawayCustomer();
+    }
+    final tab = _openTakeaways[_selectedTakeawayId!]!;
+    final idx = tab.lines.indexWhere((l) => l.productId == prod.id && l.note.isEmpty);
+    if (idx >= 0) {
+      tab.lines[idx].qty++;
+    } else {
+      tab.lines.add(TableOrderLine(
+        id: 'ta_line_${DateTime.now().microsecondsSinceEpoch}',
+        productId: prod.id,
+        name: prod.name,
+        price: prod.price,
+        vatRate: prod.vatRate,
+        department: prod.department,
+        qty: 1,
+      ));
+    }
+    _saveOpenTakeaways();
+  }
+
+  Future<void> _sendUnsentTakeawayItems() async {
+    if (_selectedTakeawayId == null || !_openTakeaways.containsKey(_selectedTakeawayId)) return;
+    final tab = _openTakeaways[_selectedTakeawayId!]!;
+    final unsent = tab.lines.where((l) => l.unsentQty > 0).toList();
+    final note = _taGeneralNoteCtrl.text.trim();
+
+    if (unsent.isEmpty && note.isEmpty) {
+      widget.onNotify('Nessun nuovo prodotto o nota da inviare per questo cliente.');
+      return;
     }
 
-    return Padding(
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              Expanded(
-                flex: 2,
-                child: TextField(
-                  controller: _takeawayCustomerCtrl,
-                  decoration: const InputDecoration(labelText: 'Nome Cliente Asporto', isDense: true, border: OutlineInputBorder()),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: TextField(
-                  controller: _takeawayTimeCtrl,
-                  decoration: const InputDecoration(labelText: 'Ora Ritiro (es. 20:15)', isDense: true, border: OutlineInputBorder()),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                flex: 2,
-                child: TextField(
-                  controller: _takeawayNoteCtrl,
-                  decoration: const InputDecoration(labelText: 'Nota finale comanda Asporto', isDense: true, border: OutlineInputBorder()),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Expanded(
-            child: ListView.builder(
-              itemCount: taList.length,
-              itemBuilder: (_, i) {
-                final prod = taList[i];
-                final q = _takeawayQuantities[prod.id] ?? 0;
-                final itemNote = _takeawayItemNotes[prod.id] ?? '';
-                return Card(
-                  child: ListTile(
-                    title: Text(
-                      '${prod.name}${itemNote.isNotEmpty ? " [$itemNote]" : ""}',
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                    subtitle: Text('${prod.category} • EUR ${prod.price.toStringAsFixed(2)}'),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          tooltip: 'Nota singolo articolo',
-                          icon: Icon(Icons.edit_note, color: itemNote.isNotEmpty ? Colors.deepOrange : Colors.blueGrey),
-                          onPressed: () async {
-                            final res = await _editNoteDialog(prod.name, itemNote);
-                            if (res != null) setState(() => _takeawayItemNotes[prod.id] = res);
-                          },
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.remove_circle_outline),
-                          onPressed: () => setState(() {
-                            if (q > 0) _takeawayQuantities[prod.id] = q - 1;
-                          }),
-                        ),
-                        Text('$q', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                        IconButton(
-                          icon: const Icon(Icons.add_circle, color: Color(0xFF0F62FE)),
-                          onPressed: () => setState(() => _takeawayQuantities[prod.id] = q + 1),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text('Totale Asporto: EUR ${taTotal.toStringAsFixed(2)}',
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-              FilledButton.icon(
-                onPressed: () async {
-                  final items = <OrderItem>[];
-                  for (final p in taList) {
-                    final q = _takeawayQuantities[p.id] ?? 0;
-                    if (q > 0) {
-                      items.add(OrderItem(
-                        id: p.id,
-                        name: p.name,
-                        qty: q,
-                        department: p.department,
-                        note: _takeawayItemNotes[p.id] ?? '',
-                      ));
-                    }
-                  }
-                  if (items.isEmpty) {
-                    widget.onNotify('Seleziona almeno un prodotto per l\'asporto.', error: true);
-                    return;
-                  }
-                  final cust = _takeawayCustomerCtrl.text.trim().isEmpty ? 'Cliente Asporto' : _takeawayCustomerCtrl.text.trim();
-                  final kOrder = KitchenOrder(
-                    id: DateTime.now().millisecondsSinceEpoch.toString(),
-                    tableOrCustomer: 'ASPORTO: $cust',
-                    pickupTime: _takeawayTimeCtrl.text.trim(),
-                    isPreorder: _takeawayTimeCtrl.text.trim().isNotEmpty,
-                    generalNote: [
-                      if (_activeWaiter != null) 'Cam: ${_activeWaiter!.name}',
-                      if (_takeawayNoteCtrl.text.trim().isNotEmpty) 'NOTA COMANDA: ${_takeawayNoteCtrl.text.trim()}',
-                    ].join(' | '),
-                    createdAt: DateTime.now(),
-                    items: items,
-                  );
-                  try {
-                    for (final dept in ['bar', 'pizzeria', 'cucina']) {
-                      final dItems = items.where((x) => x.department == dept).toList();
-                      if (dItems.isNotEmpty) {
-                        await EscPosService.printKitchenTicket(
-                          printer: widget.getPrinterByRole(dept),
-                          order: kOrder,
-                          deptItems: dItems,
-                          deptTitle: '$dept - ASPORTO',
-                        );
-                      }
-                    }
-                    widget.onOrdersUpdated([kOrder, ...widget.orders]);
-                    setState(() {
-                      _takeawayQuantities.clear();
-                      _takeawayItemNotes.clear();
-                      _takeawayCustomerCtrl.clear();
-                      _takeawayTimeCtrl.clear();
-                      _takeawayNoteCtrl.clear();
-                    });
-                    widget.onNotify('Comanda Asporto inviata ai reparti!');
-                  } catch (e) {
-                    widget.onNotify('Errore stampa asporto: $e', error: true);
-                  }
-                },
-                icon: const Icon(Icons.print),
-                label: const Text('INVIA COMANDA ASPORTO'),
-              ),
-            ],
+    final items = unsent
+        .map((l) => OrderItem(
+              id: l.id,
+              name: l.name,
+              qty: l.unsentQty,
+              department: l.department,
+              note: l.note,
+            ))
+        .toList();
+
+    final kOrder = KitchenOrder(
+      id: DateTime.now().millisecondsSinceEpoch.toString(),
+      tableOrCustomer: 'ASPORTO: ${tab.customerName}',
+      pickupTime: tab.pickupTime,
+      isPreorder: tab.pickupTime.isNotEmpty,
+      generalNote: [
+        if (_activeWaiter != null) 'Cam: ${_activeWaiter!.name}',
+        if (note.isNotEmpty) note,
+      ].join(' | '),
+      createdAt: DateTime.now(),
+      items: items,
+    );
+
+    try {
+      for (final dept in ['bar', 'pizzeria', 'cucina']) {
+        final dItems = items.where((x) => x.department == dept).toList();
+        if (dItems.isNotEmpty) {
+          await EscPosService.printKitchenTicket(
+            printer: widget.getPrinterByRole(dept),
+            order: kOrder,
+            deptItems: dItems,
+            deptTitle: '$dept - ASPORTO',
+          );
+        }
+      }
+      for (final l in unsent) {
+        l.sentQty = l.qty;
+      }
+      _taGeneralNoteCtrl.clear();
+      await _saveOpenTakeaways();
+      widget.onOrdersUpdated([kOrder, ...widget.orders]);
+      widget.onNotify('Comanda Asporto inviata (cliente mantenuto aperto per preconto)!');
+    } catch (e) {
+      widget.onNotify('Errore stampa asporto: $e', error: true);
+    }
+  }
+
+  Future<void> _printTakeawayPreconto() async {
+    if (_selectedTakeawayId == null || !_openTakeaways.containsKey(_selectedTakeawayId)) return;
+    final tab = _openTakeaways[_selectedTakeawayId!]!;
+    try {
+      await EscPosService.printPreconto(
+        printer: widget.getPrinterByRole('default'),
+        restaurantName: widget.posConfig.restaurantName,
+        tableName: 'ASPORTO: ${tab.customerName}',
+        roomName: tab.pickupTime.isNotEmpty ? 'Ritiro ${tab.pickupTime}' : 'Asporto',
+        covers: 0,
+        coverPrice: 0.0,
+        lines: tab.lines.map((l) => {'qty': l.qty, 'name': l.name, 'total': l.total}).toList(),
+        waiterName: _activeWaiter?.name ?? tab.waiterName,
+      );
+      widget.onNotify('Preconto Asporto stampato per ${tab.customerName}!');
+    } catch (e) {
+      widget.onNotify('Errore stampa preconto asporto: $e', error: true);
+    }
+  }
+
+  Future<void> _confirmAndDeleteTakeaway(String id) async {
+    final tab = _openTakeaways[id];
+    if (tab == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Chiudi ed Elimina Cliente Asporto'),
+        content: Text('Sei sicuro di voler chiudere ed eliminare l\'asporto di "${tab.customerName}"?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annulla')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Sì, Elimina'),
           ),
         ],
       ),
+    );
+    if (confirmed == true) {
+      _openTakeaways.remove(id);
+      if (_selectedTakeawayId == id) {
+        _selectedTakeawayId = _openTakeaways.isNotEmpty ? _openTakeaways.keys.first : null;
+      }
+      await _saveOpenTakeaways();
+      widget.onNotify('Asporto "${tab.customerName}" chiuso.');
+    }
+  }
+
+  Widget _buildTakeawayWorkspace() {
+    final taProducts = _takeawayCategory == 'Tutti'
+        ? widget.posConfig.takeawayProducts
+        : widget.posConfig.takeawayProducts.where((p) => p.category == _takeawayCategory).toList();
+    final categories = ['Tutti', 'Antipasti', 'Primi', 'Secondi', 'Contorni', 'Pizze', 'Dolci', 'Bibite', 'Caffetteria'];
+    final activeTa = _selectedTakeawayId != null ? _openTakeaways[_selectedTakeawayId] : null;
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Sinistra + Centro: Nuovo cliente asporto + Catalogo Asporto + Carrello
+        Expanded(
+          flex: 3,
+          child: Column(
+            children: [
+              // Barra creazione nuovo cliente asporto o azioni sul cliente selezionato
+              Container(
+                padding: const EdgeInsets.all(10),
+                color: Colors.white,
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    SizedBox(
+                      width: 210,
+                      child: TextField(
+                        controller: _newTaCustomerCtrl,
+                        decoration: const InputDecoration(labelText: 'Nuovo Cliente Asporto', isDense: true, border: OutlineInputBorder()),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 140,
+                      child: TextField(
+                        controller: _newTaTimeCtrl,
+                        decoration: const InputDecoration(labelText: 'Ora Ritiro (20:15)', isDense: true, border: OutlineInputBorder()),
+                      ),
+                    ),
+                    FilledButton.icon(
+                      onPressed: _createNewTakeawayCustomer,
+                      icon: const Icon(Icons.person_add),
+                      label: const Text('Apri Cliente'),
+                    ),
+                    if (activeTa != null) ...[
+                      FilledButton.tonalIcon(
+                        onPressed: _printTakeawayPreconto,
+                        icon: const Icon(Icons.receipt),
+                        label: Text('Preconto (${activeTa.customerName})'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () => _confirmAndDeleteTakeaway(activeTa.id),
+                        icon: const Icon(Icons.delete_outline, color: Colors.red),
+                        label: const Text('Chiudi Cliente'),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+
+              SizedBox(
+                height: 42,
+                child: ListView.separated(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  scrollDirection: Axis.horizontal,
+                  itemCount: categories.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 6),
+                  itemBuilder: (_, i) {
+                    final c = categories[i];
+                    return ChoiceChip(
+                      label: Text(c),
+                      selected: _takeawayCategory == c,
+                      onSelected: (_) => setState(() => _takeawayCategory = c),
+                    );
+                  },
+                ),
+              ),
+
+              Expanded(
+                child: ListView.builder(
+                  padding: const EdgeInsets.all(10),
+                  itemCount: taProducts.length,
+                  itemBuilder: (_, i) {
+                    final prod = taProducts[i];
+                    return Card(
+                      child: ListTile(
+                        title: Text(prod.name, style: const TextStyle(fontWeight: FontWeight.bold)),
+                        subtitle: Text('${prod.category} • EUR ${prod.price.toStringAsFixed(2)}'),
+                        trailing: FilledButton.tonalIcon(
+                          onPressed: () => _addProductToTakeaway(prod),
+                          icon: const Icon(Icons.add),
+                          label: const Text('Aggiungi'),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+
+              // Riepilogo ordine asporto attivo
+              Container(
+                height: 205,
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade100,
+                  border: Border(top: BorderSide(color: Colors.grey.shade300)),
+                ),
+                padding: const EdgeInsets.all(8),
+                child: Column(
+                  children: [
+                    Expanded(
+                      child: activeTa == null || activeTa.lines.isEmpty
+                          ? const Center(child: Text('Apri o seleziona un cliente asporto e aggiungi i prodotti'))
+                          : ListView.builder(
+                              itemCount: activeTa.lines.length,
+                              itemBuilder: (_, idx) {
+                                final line = activeTa.lines[idx];
+                                return Row(
+                                  children: [
+                                    IconButton(
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(),
+                                      icon: const Icon(Icons.remove_circle, size: 18),
+                                      onPressed: () {
+                                        if (line.qty > 1) {
+                                          line.qty--;
+                                        } else {
+                                          activeTa.lines.removeAt(idx);
+                                        }
+                                        _saveOpenTakeaways();
+                                      },
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text('${line.qty}x ', style: const TextStyle(fontWeight: FontWeight.bold)),
+                                    Expanded(
+                                      child: Text(
+                                        '${line.name}${line.note.isNotEmpty ? " [${line.note}]" : ""}${line.unsentQty > 0 ? " (NUOVO: ${line.unsentQty})" : " [Inviato]"}',
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    IconButton(
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(),
+                                      icon: Icon(Icons.edit_note, size: 20, color: line.note.isNotEmpty ? Colors.deepOrange : Colors.blueGrey),
+                                      onPressed: () async {
+                                        final res = await _editNoteDialog(line.name, line.note);
+                                        if (res != null) {
+                                          line.note = res;
+                                          _saveOpenTakeaways();
+                                        }
+                                      },
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text('EUR ${line.total.toStringAsFixed(2)}'),
+                                  ],
+                                );
+                              },
+                            ),
+                    ),
+                    const SizedBox(height: 4),
+                    TextField(
+                      controller: _taGeneralNoteCtrl,
+                      decoration: const InputDecoration(
+                        hintText: 'Nota generale in fondo alla comanda Asporto...',
+                        isDense: true,
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          activeTa == null
+                              ? 'Nessun cliente selezionato'
+                              : '${activeTa.customerName} — Totale: EUR ${activeTa.total.toStringAsFixed(2)}',
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                        ),
+                        FilledButton.icon(
+                          onPressed: _sendUnsentTakeawayItems,
+                          icon: const Icon(Icons.print),
+                          label: const Text('INVIA COMANDA ASPORTO'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const VerticalDivider(width: 1),
+        // Colonna Destra: Clienti Asporto Aperti (restano aperti finché non li chiudi manualmente)
+        SizedBox(
+          width: 255,
+          child: Container(
+            color: Colors.teal.withValues(alpha: 0.04),
+            padding: const EdgeInsets.all(10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.takeout_dining, color: Colors.teal, size: 18),
+                    const SizedBox(width: 6),
+                    Text('ASPORTI APERTI (${_openTakeaways.length})',
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: _openTakeaways.isEmpty
+                      ? const Center(
+                          child: Text(
+                            'Nessun cliente asporto aperto.\nRestano qui finché non li elimini.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: Colors.grey, fontSize: 12),
+                          ),
+                        )
+                      : ListView.builder(
+                          itemCount: _openTakeaways.length,
+                          itemBuilder: (_, i) {
+                            final ta = _openTakeaways.values.elementAt(i);
+                            final isSel = ta.id == _selectedTakeawayId;
+                            return Card(
+                              color: isSel ? Theme.of(context).colorScheme.primaryContainer : null,
+                              child: ListTile(
+                                dense: true,
+                                title: Text(ta.customerName, style: const TextStyle(fontWeight: FontWeight.bold)),
+                                subtitle: Text(
+                                  '${ta.pickupTime.isNotEmpty ? "Ritiro ${ta.pickupTime} • " : ""}EUR ${ta.total.toStringAsFixed(2)}',
+                                ),
+                                trailing: IconButton(
+                                  icon: const Icon(Icons.close, size: 18, color: Colors.red),
+                                  tooltip: 'Chiudi ed elimina cliente',
+                                  onPressed: () => _confirmAndDeleteTakeaway(ta.id),
+                                ),
+                                onTap: () => setState(() => _selectedTakeawayId = ta.id),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
