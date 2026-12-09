@@ -1,3 +1,4 @@
+import 'cloud_sync_service.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -41,6 +42,10 @@ class _OrdersTabState extends State<OrdersTab> {
   bool _editLayoutMode = false;
   WaiterUser? _activeWaiter;
   Timer? _dayRolloverTimer;
+  Timer? _cloudSyncTimer;
+  Timer? _bridgePollTimer;
+  int _lastCloudRevision = 0;
+  final Set<String> _processedJobIds = {};
 
   // Stato Ristorante
   Map<String, OpenTableTab> _openTables = {};
@@ -92,11 +97,221 @@ class _OrdersTabState extends State<OrdersTab> {
       _activeWaiter = widget.posConfig.waiters.first;
     }
     _dayRolloverTimer = Timer.periodic(const Duration(minutes: 1), (_) => _checkDailyReset());
+    _initCloudAndBridge();
+  }
+
+  Future<void> _initCloudAndBridge() async {
+    await CloudSyncService.load();
+    if (mounted) setState(() {});
+    _pullCloudState();
+    _cloudSyncTimer = Timer.periodic(const Duration(seconds: 4), (_) => _pullCloudState());
+    _bridgePollTimer = Timer.periodic(const Duration(seconds: 2), (_) => _pollAndPrintCloudJobs());
+  }
+
+  Future<void> _pushCloudState() async {
+    if (!CloudSyncService.current.enabled) return;
+    final payload = {
+      'openTables': _openTables.map((k, v) => MapEntry(k, v.toJson())),
+      'openLunchTables': _openLunchTables.map((k, v) => MapEntry(k, v.toJson())),
+      'openTakeaways': _openTakeaways.map((k, v) => MapEntry(k, v.toJson())),
+    };
+    final rev = await CloudSyncService.saveState(payload);
+    if (rev != null && rev > _lastCloudRevision) {
+      _lastCloudRevision = rev;
+    }
+  }
+
+  Future<void> _pullCloudState() async {
+    if (!CloudSyncService.current.enabled) return;
+    final res = await CloudSyncService.getState();
+    if (res == null) return;
+    final rev = (res['revision'] as num?)?.toInt() ?? 0;
+    final st = res['state'];
+    if (rev > _lastCloudRevision && st is Map) {
+      _lastCloudRevision = rev;
+      final tMap = Map<String, dynamic>.from(st['openTables'] ?? {});
+      final lMap = Map<String, dynamic>.from(st['openLunchTables'] ?? {});
+      final taMap = Map<String, dynamic>.from(st['openTakeaways'] ?? {});
+
+      _openTables = tMap.map((k, v) => MapEntry(k, OpenTableTab.fromJson(Map<String, dynamic>.from(v))));
+      _openLunchTables = lMap.map((k, v) => MapEntry(k, OpenLunchTableTab.fromJson(Map<String, dynamic>.from(v))));
+      _openTakeaways = taMap.map((k, v) => MapEntry(k, TakeawayTab.fromJson(Map<String, dynamic>.from(v))));
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _pollAndPrintCloudJobs() async {
+    if (!CloudSyncService.current.enabled || !CloudSyncService.current.isPrintBridge) return;
+    final jobs = await CloudSyncService.pollPrintJobs();
+    for (final job in jobs) {
+      final jobId = (job['id'] ?? '').toString();
+      if (jobId.isEmpty || _processedJobIds.contains(jobId)) continue;
+      _processedJobIds.add(jobId);
+
+      try {
+        final type = (job['type'] ?? '').toString();
+        final role = (job['role'] ?? 'default').toString();
+        final printer = widget.getPrinterByRole(role);
+
+        if (type == 'kitchen') {
+          final om = Map<String, dynamic>.from(job['order'] ?? {});
+          final itemsRaw = (job['items'] as List? ?? []);
+          final items = itemsRaw.map((e) {
+            final m = Map<String, dynamic>.from(e);
+            return OrderItem(
+              id: (m['id'] ?? '').toString(),
+              name: (m['name'] ?? '').toString(),
+              qty: (m['qty'] as num?)?.toInt() ?? 1,
+              department: (m['department'] ?? 'cucina').toString(),
+              note: (m['note'] ?? '').toString(),
+            );
+          }).toList();
+
+          final kOrder = KitchenOrder(
+            id: (om['id'] ?? jobId).toString(),
+            tableOrCustomer: (om['tableOrCustomer'] ?? 'Tavolo Cloud').toString(),
+            pickupTime: (om['pickupTime'] ?? '').toString(),
+            isPreorder: om['isPreorder'] == true,
+            waiterName: (om['waiterName'] ?? '').toString(),
+            generalNote: (om['generalNote'] ?? '').toString(),
+            createdAt: DateTime.now(),
+            items: items,
+          );
+
+          await EscPosService.printKitchenTicket(
+            printer: printer,
+            order: kOrder,
+            deptItems: items,
+            deptTitle: (job['deptTitle'] ?? role).toString(),
+            isUpdate: job['isUpdate'] == true,
+          );
+          widget.onOrdersUpdated([kOrder, ...widget.orders]);
+        } else if (type == 'note') {
+          await EscPosService.printStandaloneNote(
+            printer: printer,
+            deptTitle: (job['deptTitle'] ?? role).toString(),
+            tableOrCustomer: (job['tableOrCustomer'] ?? '').toString(),
+            noteText: (job['noteText'] ?? '').toString(),
+            waiterName: (job['waiterName'] ?? '').toString(),
+          );
+        } else if (type == 'preconto') {
+          final lines = (job['lines'] as List? ?? [])
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+          await EscPosService.printPreconto(
+            printer: printer,
+            restaurantName: (job['restaurantName'] ?? widget.posConfig.restaurantName).toString(),
+            tableName: (job['tableName'] ?? '').toString(),
+            roomName: (job['roomName'] ?? '').toString(),
+            covers: (job['covers'] as num?)?.toInt() ?? 0,
+            coverPrice: (job['coverPrice'] as num?)?.toDouble() ?? 0.0,
+            lines: lines,
+            waiterName: (job['waiterName'] ?? '').toString(),
+            splitCount: (job['splitCount'] as num?)?.toInt() ?? 1,
+          );
+        }
+
+        await CloudSyncService.ackPrintJob(jobId);
+        widget.onNotify('Stampa remota da 5G/iPhone eseguita ($role)!');
+      } catch (e) {
+        _processedJobIds.remove(jobId);
+        widget.onNotify('Errore ponte stampa Cloud: $e', error: true);
+      }
+    }
+  }
+
+  Future<void> _openCloudSettingsDialog() async {
+    final cfg = CloudSyncService.current;
+    bool enabled = cfg.enabled;
+    bool isBridge = cfg.isPrintBridge;
+    final urlCtrl = TextEditingController(text: cfg.baseUrl);
+    final venueCtrl = TextEditingController(text: cfg.venueId);
+    final secretCtrl = TextEditingController(text: cfg.secretKey);
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: const Text('Cloud & Sync 5G (menudelgiorno.online)'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Attiva Sincronizzazione Cloud & 5G'),
+                  subtitle: const Text('Collega iPhone Safari, Android e Cassa in tempo reale'),
+                  value: enabled,
+                  onChanged: (v) => setDlg(() => enabled = v),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: urlCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'URL API Server',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: venueCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'ID Locale / Ristorante (es. ristorante1)',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: secretCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Chiave Sicurezza Cloud',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Questo dispositivo è la CASSA PONTE STAMPA'),
+                  subtitle: const Text('Attiva SOLO sul PC/Mac/Tablet in ristorante collegato alle stampanti'),
+                  value: isBridge,
+                  onChanged: (v) => setDlg(() => isBridge = v),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
+            FilledButton(
+              onPressed: () async {
+                await CloudSyncService.save(CloudSettings(
+                  enabled: enabled,
+                  baseUrl: urlCtrl.text.trim(),
+                  venueId: venueCtrl.text.trim(),
+                  secretKey: secretCtrl.text.trim(),
+                  isPrintBridge: isBridge,
+                ));
+                if (ctx.mounted) Navigator.pop(ctx);
+                setState(() {});
+                _pullCloudState();
+                widget.onNotify('Impostazioni Cloud & 5G salvate!');
+              },
+              child: const Text('Salva Cloud'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
   void dispose() {
     _dayRolloverTimer?.cancel();
+    _cloudSyncTimer?.cancel();
+    _bridgePollTimer?.cancel();
     super.dispose();
   }
 
@@ -167,6 +382,7 @@ class _OrdersTabState extends State<OrdersTab> {
       jsonEncode(_openTables.map((k, v) => MapEntry(k, v.toJson()))),
     );
     setState(() {});
+    _pushCloudState();
   }
 
   Future<void> _saveOpenLunchTables() async {
@@ -177,6 +393,7 @@ class _OrdersTabState extends State<OrdersTab> {
       jsonEncode(_openLunchTables.map((k, v) => MapEntry(k, v.toJson()))),
     );
     setState(() {});
+    _pushCloudState();
   }
 
   Future<void> _saveOpenTakeaways() async {
@@ -187,6 +404,7 @@ class _OrdersTabState extends State<OrdersTab> {
       jsonEncode(_openTakeaways.map((k, v) => MapEntry(k, v.toJson()))),
     );
     setState(() {});
+    _pushCloudState();
   }
 
   Future<int?> _askPrecontoSplitDialog(int defaultCovers) async {
@@ -757,6 +975,16 @@ class _OrdersTabState extends State<OrdersTab> {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  ActionChip(
+                    avatar: Icon(
+                      CloudSyncService.current.enabled ? Icons.cloud_done : Icons.cloud_off,
+                      size: 18,
+                      color: CloudSyncService.current.enabled ? Colors.green : Colors.grey,
+                    ),
+                    label: Text(CloudSyncService.current.isPrintBridge ? 'Cloud + Ponte' : 'Cloud 5G'),
+                    onPressed: _openCloudSettingsDialog,
+                  ),
+                  const SizedBox(width: 6),
                   ActionChip(
                     avatar: const Icon(Icons.badge, size: 18),
                     label: Text('Cameriere: ${_activeWaiter?.name ?? "Seleziona"}'),
