@@ -70,6 +70,7 @@ class KitchenOrder {
   String pickupTime;
   bool isPreorder;
   String generalNote;
+  String waiterName;
   DateTime createdAt;
   String status;
   List<OrderItem> items;
@@ -80,6 +81,7 @@ class KitchenOrder {
     this.pickupTime = '',
     this.isPreorder = false,
     this.generalNote = '',
+    this.waiterName = '',
     required this.createdAt,
     this.status = 'active',
     required this.items,
@@ -91,6 +93,7 @@ class KitchenOrder {
         'pickupTime': pickupTime,
         'isPreorder': isPreorder,
         'generalNote': generalNote,
+        'waiterName': waiterName,
         'createdAt': createdAt.toIso8601String(),
         'status': status,
         'items': items.map((e) => e.toJson()).toList(),
@@ -102,6 +105,7 @@ class KitchenOrder {
         pickupTime: j['pickupTime'] ?? '',
         isPreorder: j['isPreorder'] ?? false,
         generalNote: j['generalNote'] ?? '',
+        waiterName: j['waiterName'] ?? '',
         createdAt: DateTime.tryParse(j['createdAt'] ?? '') ?? DateTime.now(),
         status: j['status'] ?? 'active',
         items: (j['items'] as List? ?? [])

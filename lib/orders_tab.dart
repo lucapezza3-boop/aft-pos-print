@@ -38,10 +38,11 @@ class _OrdersTabState extends State<OrdersTab> {
   static const String _quickBarId = '__quick_bar__';
 
   int _modeIndex = 0; // 0 = Ristorante, 1 = Menu Pranzo, 2 = Asporto
+  bool _editLayoutMode = false;
   WaiterUser? _activeWaiter;
   Timer? _dayRolloverTimer;
 
-  // Stato Ristorante (persistente durante la giornata)
+  // Stato Ristorante
   Map<String, OpenTableTab> _openTables = {};
   String _selectedTableId = _quickBarId;
   String _selectedCategory = 'Tutti';
@@ -57,7 +58,7 @@ class _OrdersTabState extends State<OrdersTab> {
   final Map<String, String> _lunchDishNotes = {};
   final _lunchGeneralNoteCtrl = TextEditingController();
 
-  // Stato Asporto Persistente (più clienti aperti con preconto fino a eliminazione manuale o cambio giorno)
+  // Stato Asporto Persistente
   Map<String, TakeawayTab> _openTakeaways = {};
   String? _selectedTakeawayId;
   String _takeawayCategory = 'Tutti';
@@ -99,7 +100,6 @@ class _OrdersTabState extends State<OrdersTab> {
     final savedDay = prefs.getString('active_business_day') ?? todayKey;
 
     if (savedDay != todayKey) {
-      // Nuovo giorno: azzera tavoli aperti, clienti asporto aperti e comande del giorno precedente
       await prefs.setString('active_business_day', todayKey);
       await prefs.remove('open_tables_map');
       await prefs.remove('open_takeaways_map');
@@ -160,6 +160,12 @@ class _OrdersTabState extends State<OrdersTab> {
       'open_takeaways_map',
       jsonEncode(_openTakeaways.map((k, v) => MapEntry(k, v.toJson()))),
     );
+    setState(() {});
+  }
+
+  void _toggleFavoriteProduct(PosProduct prod, [bool? forceValue]) {
+    prod.isFavorite = forceValue ?? !prod.isFavorite;
+    widget.onPosConfigChanged(widget.posConfig);
     setState(() {});
   }
 
@@ -324,17 +330,14 @@ class _OrdersTabState extends State<OrdersTab> {
             ))
         .toList();
 
-    final bottomNote = [
-      if (_activeWaiter != null) 'Cameriere: ${_activeWaiter!.name}',
-      if (genNote.isNotEmpty) genNote,
-    ].join(' | ');
-
+    // Cameriere separato in alto; generalNote popolata SOLO se l'utente ha scritto una nota
     final kOrder = KitchenOrder(
       id: DateTime.now().millisecondsSinceEpoch.toString(),
       tableOrCustomer: _selectedTableId == _quickBarId
           ? 'CONTO VELOCE / BAR'
           : '${tab.tableName} (${tab.roomName}) - Coperti: ${tab.covers}',
-      generalNote: bottomNote,
+      waiterName: _activeWaiter?.name ?? '',
+      generalNote: genNote,
       createdAt: DateTime.now(),
       items: orderItems,
     );
@@ -420,7 +423,7 @@ class _OrdersTabState extends State<OrdersTab> {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        // Barra superiore: Nome Ristorante + Switch 3 Modalità + Cameriere + Gestione (PIN)
+        // Barra superiore: Nome Ristorante + Switch 3 Modalità + Cameriere + Modifica Schermata + Gestione
         Container(
           color: Theme.of(context).colorScheme.surfaceContainerHighest,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -458,7 +461,20 @@ class _OrdersTabState extends State<OrdersTab> {
                     label: Text('Cameriere: ${_activeWaiter?.name ?? "Seleziona"}'),
                     onPressed: _selectWaiterWithPassword,
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 6),
+                  FilterChip(
+                    avatar: Icon(_editLayoutMode ? Icons.check : Icons.dashboard_customize, size: 17),
+                    label: Text(_editLayoutMode ? 'Fine Modifica' : 'Modifica Schermata'),
+                    selected: _editLayoutMode,
+                    onSelected: (v) async {
+                      if (v) {
+                        final ok = await widget.onVerifyAdminPin();
+                        if (!ok) return;
+                      }
+                      setState(() => _editLayoutMode = v);
+                    },
+                  ),
+                  const SizedBox(width: 6),
                   OutlinedButton.icon(
                     onPressed: () async {
                       final ok = await widget.onVerifyAdminPin();
@@ -483,6 +499,58 @@ class _OrdersTabState extends State<OrdersTab> {
           ),
         ),
 
+        // Barra rapida personalizzazione layout (visibile quando "Modifica Schermata" è attivo)
+        if (_editLayoutMode)
+          Container(
+            width: double.infinity,
+            color: Colors.amber.withValues(alpha: 0.2),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                const Text('Personalizza Schermata:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                FilterChip(
+                  label: const Text('Colonna Preferiti'),
+                  selected: widget.posConfig.showFavoritesPanel,
+                  onSelected: (v) {
+                    widget.posConfig.showFavoritesPanel = v;
+                    widget.onPosConfigChanged(widget.posConfig);
+                    setState(() {});
+                  },
+                ),
+                FilterChip(
+                  label: const Text('Colonna Conti Aperti'),
+                  selected: widget.posConfig.showOpenTablesPanel,
+                  onSelected: (v) {
+                    widget.posConfig.showOpenTablesPanel = v;
+                    widget.onPosConfigChanged(widget.posConfig);
+                    setState(() {});
+                  },
+                ),
+                FilterChip(
+                  label: const Text('Barra Nota Rapida'),
+                  selected: widget.posConfig.showQuickNoteBar,
+                  onSelected: (v) {
+                    widget.posConfig.showQuickNoteBar = v;
+                    widget.onPosConfigChanged(widget.posConfig);
+                    setState(() {});
+                  },
+                ),
+                ActionChip(
+                  avatar: const Icon(Icons.swap_horiz, size: 16),
+                  label: const Text('Inverti Sinistra/Destra'),
+                  onPressed: () {
+                    widget.posConfig.swapSidePanels = !widget.posConfig.swapSidePanels;
+                    widget.onPosConfigChanged(widget.posConfig);
+                    setState(() {});
+                  },
+                ),
+              ],
+            ),
+          ),
+
         Expanded(
           child: IndexedStack(
             index: _modeIndex,
@@ -498,7 +566,7 @@ class _OrdersTabState extends State<OrdersTab> {
   }
 
   // ==========================================================================
-  // MODALITÀ 1: RISTORANTE + CONTO VELOCE BANCO BAR
+  // MODALITÀ 1: RISTORANTE + DRAG & DROP PREFERITI + LAYOUT PERSONALIZZABILE
   // ==========================================================================
   Widget _buildRestaurantWorkspace() {
     final favorites = widget.posConfig.products.where((p) => p.isFavorite).toList();
@@ -513,96 +581,119 @@ class _OrdersTabState extends State<OrdersTab> {
     final coverCost = isQuickBar ? 0.0 : (currentCovers * widget.posConfig.coverChargePrice);
     final tableGrandTotal = (activeTab?.itemsTotal ?? 0.0) + (activeTab != null ? coverCost : 0.0);
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final isCompact = constraints.maxWidth < 900;
-        if (isCompact) {
-          return DefaultTabController(
-            length: 3,
-            child: Column(
-              children: [
-                const TabBar(tabs: [
-                  Tab(text: 'Preferiti'),
-                  Tab(text: 'Menu & Conto'),
-                  Tab(text: 'Tavoli Aperti'),
-                ]),
-                Expanded(
-                  child: TabBarView(children: [
-                    _buildFavoritesSidebar(favorites),
-                    _buildCenterMenuAndOrder(categories, filteredProducts, activeTab, currentCovers, tableGrandTotal, isQuickBar),
-                    _buildOpenTablesSidebar(),
-                  ]),
-                ),
-              ],
-            ),
-          );
-        }
+    final favPanel = SizedBox(width: 215, child: _buildFavoritesSidebar(favorites));
+    final openPanel = SizedBox(width: 245, child: _buildOpenTablesSidebar());
+    final centerPanel = Expanded(
+      flex: 3,
+      child: _buildCenterMenuAndOrder(categories, filteredProducts, activeTab, currentCovers, tableGrandTotal, isQuickBar),
+    );
 
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SizedBox(width: 205, child: _buildFavoritesSidebar(favorites)),
-            const VerticalDivider(width: 1),
-            Expanded(
-              flex: 3,
-              child: _buildCenterMenuAndOrder(categories, filteredProducts, activeTab, currentCovers, tableGrandTotal, isQuickBar),
-            ),
-            const VerticalDivider(width: 1),
-            SizedBox(width: 245, child: _buildOpenTablesSidebar()),
-          ],
-        );
-      },
+    final leftWidget = widget.posConfig.swapSidePanels
+        ? (widget.posConfig.showOpenTablesPanel ? openPanel : null)
+        : (widget.posConfig.showFavoritesPanel ? favPanel : null);
+    final rightWidget = widget.posConfig.swapSidePanels
+        ? (widget.posConfig.showFavoritesPanel ? favPanel : null)
+        : (widget.posConfig.showOpenTablesPanel ? openPanel : null);
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (leftWidget != null) ...[
+          leftWidget,
+          const VerticalDivider(width: 1),
+        ],
+        centerPanel,
+        if (rightWidget != null) ...[
+          const VerticalDivider(width: 1),
+          rightWidget,
+        ],
+      ],
     );
   }
 
   Widget _buildFavoritesSidebar(List<PosProduct> favorites) {
-    return Container(
-      color: Colors.blueGrey.withValues(alpha: 0.04),
-      padding: const EdgeInsets.all(10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          FilledButton.tonalIcon(
-            onPressed: () => setState(() => _selectedTableId = _quickBarId),
-            icon: const Icon(Icons.local_cafe, size: 18),
-            label: const Text('Conto Veloce Bar', style: TextStyle(fontWeight: FontWeight.bold)),
+    return DragTarget<PosProduct>(
+      onAcceptWithDetails: (details) {
+        _toggleFavoriteProduct(details.data, true);
+        widget.onNotify('${details.data.name} aggiunto ai Preferiti!');
+      },
+      builder: (context, candidateData, rejectedData) {
+        final isHovering = candidateData.isNotEmpty;
+        return Container(
+          decoration: BoxDecoration(
+            color: isHovering ? Colors.amber.withValues(alpha: 0.18) : Colors.blueGrey.withValues(alpha: 0.04),
+            border: isHovering ? Border.all(color: Colors.amber, width: 2) : null,
           ),
-          const SizedBox(height: 10),
-          const Row(
+          padding: const EdgeInsets.all(10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Icon(Icons.star, color: Colors.amber, size: 18),
-              SizedBox(width: 6),
-              Text('RAPIDI / PREFERITI', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+              FilledButton.tonalIcon(
+                onPressed: () => setState(() => _selectedTableId = _quickBarId),
+                icon: const Icon(Icons.local_cafe, size: 18),
+                label: const Text('Conto Veloce Bar', style: TextStyle(fontWeight: FontWeight.bold)),
+              ),
+              const SizedBox(height: 10),
+              const Row(
+                children: [
+                  Icon(Icons.star, color: Colors.amber, size: 18),
+                  SizedBox(width: 6),
+                  Expanded(
+                    child: Text('PREFERITI (Trascina qui)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Expanded(
+                child: favorites.isEmpty
+                    ? const Center(
+                        child: Text(
+                          'Trascina qui un piatto o una bibita dal menu oppure premi la stellina',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 12, color: Colors.grey),
+                        ),
+                      )
+                    : ListView.builder(
+                        itemCount: favorites.length,
+                        itemBuilder: (_, i) {
+                          final f = favorites[i];
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: ElevatedButton(
+                                    style: ElevatedButton.styleFrom(
+                                      alignment: Alignment.centerLeft,
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                                    ),
+                                    onPressed: () => _addProductToTable(f),
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(f.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                                        Text('EUR ${f.price.toStringAsFixed(2)}', style: const TextStyle(fontSize: 11)),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                IconButton(
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(),
+                                  tooltip: 'Rimuovi dai preferiti',
+                                  icon: const Icon(Icons.close, size: 16, color: Colors.grey),
+                                  onPressed: () => _toggleFavoriteProduct(f, false),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+              ),
             ],
           ),
-          const SizedBox(height: 8),
-          Expanded(
-            child: ListView.builder(
-              itemCount: favorites.length,
-              itemBuilder: (_, i) {
-                final f = favorites[i];
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      alignment: Alignment.centerLeft,
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                    ),
-                    onPressed: () => _addProductToTable(f),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(f.name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                        Text('EUR ${f.price.toStringAsFixed(2)}', style: const TextStyle(fontSize: 11)),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -725,20 +816,21 @@ class _OrdersTabState extends State<OrdersTab> {
           ),
         ),
 
+        // Griglia Piatti e Bibite trascinabili nei Preferiti + tasto Stella
         Expanded(
           flex: 3,
           child: GridView.builder(
             padding: const EdgeInsets.all(10),
             gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
               maxCrossAxisExtent: 170,
-              childAspectRatio: 0.92,
+              childAspectRatio: 0.90,
               crossAxisSpacing: 8,
               mainAxisSpacing: 8,
             ),
             itemCount: products.length,
             itemBuilder: (_, i) {
               final prod = products[i];
-              return Card(
+              final cardContent = Card(
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
                   onTap: () => _addProductToTable(prod),
@@ -746,16 +838,36 @@ class _OrdersTabState extends State<OrdersTab> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Expanded(
-                        child: prod.imageBase64.isNotEmpty
-                            ? Image.memory(base64Decode(prod.imageBase64), fit: BoxFit.cover)
-                            : Container(
-                                color: Colors.blueGrey.shade50,
-                                child: Icon(
-                                  prod.department == 'bar' ? Icons.local_bar : Icons.restaurant,
-                                  size: 32,
-                                  color: Colors.blueGrey,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            prod.imageBase64.isNotEmpty
+                                ? Image.memory(base64Decode(prod.imageBase64), fit: BoxFit.cover)
+                                : Container(
+                                    color: Colors.blueGrey.shade50,
+                                    child: Icon(
+                                      prod.department == 'bar' ? Icons.local_bar : Icons.restaurant,
+                                      size: 32,
+                                      color: Colors.blueGrey,
+                                    ),
+                                  ),
+                            Positioned(
+                              top: 2,
+                              right: 2,
+                              child: IconButton(
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(),
+                                tooltip: prod.isFavorite ? 'Togli dai Preferiti' : 'Aggiungi ai Preferiti',
+                                icon: Icon(
+                                  prod.isFavorite ? Icons.star : Icons.star_border,
+                                  color: prod.isFavorite ? Colors.amber : Colors.blueGrey,
+                                  size: 22,
                                 ),
+                                onPressed: () => _toggleFavoriteProduct(prod),
                               ),
+                            ),
+                          ],
+                        ),
                       ),
                       Padding(
                         padding: const EdgeInsets.all(6),
@@ -771,66 +883,81 @@ class _OrdersTabState extends State<OrdersTab> {
                   ),
                 ),
               );
+
+              return LongPressDraggable<PosProduct>(
+                data: prod,
+                feedback: Material(
+                  elevation: 6,
+                  borderRadius: BorderRadius.circular(8),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    color: Colors.amber.shade100,
+                    child: Text('+ Preferiti: ${prod.name}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                  ),
+                ),
+                child: cardContent,
+              );
             },
           ),
         ),
 
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-          child: Row(
-            children: [
-              DropdownButton<String>(
-                value: _quickNoteDept,
-                items: const [
-                  DropdownMenuItem(value: 'cucina', child: Text('Cucina')),
-                  DropdownMenuItem(value: 'pizzeria', child: Text('Pizzeria')),
-                  DropdownMenuItem(value: 'bar', child: Text('Bar')),
-                ],
-                onChanged: (v) {
-                  if (v != null) setState(() => _quickNoteDept = v);
-                },
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: TextField(
-                  controller: _quickStandaloneNoteCtrl,
-                  decoration: const InputDecoration(
-                    hintText: 'Nota rapida diretta al reparto (stampa subito senza articoli)...',
-                    isDense: true,
-                    border: OutlineInputBorder(),
+        if (widget.posConfig.showQuickNoteBar)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+            child: Row(
+              children: [
+                DropdownButton<String>(
+                  value: _quickNoteDept,
+                  items: const [
+                    DropdownMenuItem(value: 'cucina', child: Text('Cucina')),
+                    DropdownMenuItem(value: 'pizzeria', child: Text('Pizzeria')),
+                    DropdownMenuItem(value: 'bar', child: Text('Bar')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setState(() => _quickNoteDept = v);
+                  },
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _quickStandaloneNoteCtrl,
+                    decoration: const InputDecoration(
+                      hintText: 'Nota rapida diretta al reparto (stampa subito senza articoli)...',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              FilledButton.tonalIcon(
-                onPressed: () async {
-                  if (_quickStandaloneNoteCtrl.text.trim().isEmpty) return;
-                  final tName = activeTab?.tableName ??
-                      (isQuickBar
-                          ? 'Banco Bar'
-                          : widget.posConfig.tables
-                              .firstWhere((t) => t.id == _selectedTableId, orElse: () => RestaurantTable(id: '', roomId: '', name: 'Tavolo'))
-                              .name);
-                  try {
-                    await EscPosService.printStandaloneNote(
-                      printer: widget.getPrinterByRole(_quickNoteDept),
-                      deptTitle: _quickNoteDept,
-                      tableOrCustomer: tName,
-                      noteText: _quickStandaloneNoteCtrl.text,
-                      waiterName: _activeWaiter?.name ?? '',
-                    );
-                    _quickStandaloneNoteCtrl.clear();
-                    widget.onNotify('Nota inviata direttamente in stampa!');
-                  } catch (e) {
-                    widget.onNotify('Errore stampa nota: $e', error: true);
-                  }
-                },
-                icon: const Icon(Icons.send),
-                label: const Text('Stampa Nota'),
-              ),
-            ],
+                const SizedBox(width: 8),
+                FilledButton.tonalIcon(
+                  onPressed: () async {
+                    if (_quickStandaloneNoteCtrl.text.trim().isEmpty) return;
+                    final tName = activeTab?.tableName ??
+                        (isQuickBar
+                            ? 'Banco Bar'
+                            : widget.posConfig.tables
+                                .firstWhere((t) => t.id == _selectedTableId, orElse: () => RestaurantTable(id: '', roomId: '', name: 'Tavolo'))
+                                .name);
+                    try {
+                      await EscPosService.printStandaloneNote(
+                        printer: widget.getPrinterByRole(_quickNoteDept),
+                        deptTitle: _quickNoteDept,
+                        tableOrCustomer: tName,
+                        noteText: _quickStandaloneNoteCtrl.text,
+                        waiterName: _activeWaiter?.name ?? '',
+                      );
+                      _quickStandaloneNoteCtrl.clear();
+                      widget.onNotify('Nota inviata direttamente in stampa!');
+                    } catch (e) {
+                      widget.onNotify('Errore stampa nota: $e', error: true);
+                    }
+                  },
+                  icon: const Icon(Icons.send),
+                  label: const Text('Stampa Nota'),
+                ),
+              ],
+            ),
           ),
-        ),
 
         Container(
           height: 205,
@@ -899,7 +1026,7 @@ class _OrdersTabState extends State<OrdersTab> {
               TextField(
                 controller: _orderGeneralNoteCtrl,
                 decoration: const InputDecoration(
-                  hintText: 'Nota generale in fondo a tutta la comanda (es. Allergie, ordine uscita)...',
+                  hintText: 'Nota generale in fondo a tutta la comanda (stampata solo se compilata)...',
                   isDense: true,
                   border: OutlineInputBorder(),
                 ),
@@ -983,7 +1110,7 @@ class _OrdersTabState extends State<OrdersTab> {
   }
 
   // ==========================================================================
-  // MODALITÀ 2: MENÙ PRANZO FISSO (GIORNO IMPOSTATO DAL PROPRIETARIO IN GESTIONE)
+  // MODALITÀ 2: MENÙ PRANZO (SOLO "MENÙ DEL GIORNO", SENZA NOME GIORNO)
   // ==========================================================================
   Widget _buildLunchMenuWorkspace() {
     final activeDay = _effectiveLunchDay;
@@ -1021,9 +1148,9 @@ class _OrdersTabState extends State<OrdersTab> {
                   onChanged: (v) => setState(() => _lunchSelectedTableId = v),
                 ),
               ),
-              Chip(
-                avatar: Icon(widget.posConfig.autoLunchDay ? Icons.auto_awesome : Icons.lock, size: 16),
-                label: Text('Menù del giorno: $activeDay', style: const TextStyle(fontWeight: FontWeight.bold)),
+              const Chip(
+                avatar: Icon(Icons.restaurant_menu, size: 16),
+                label: Text('Menù del giorno', style: TextStyle(fontWeight: FontWeight.bold)),
               ),
               Row(
                 mainAxisSize: MainAxisSize.min,
@@ -1242,8 +1369,8 @@ class _OrdersTabState extends State<OrdersTab> {
                       final kOrder = KitchenOrder(
                         id: DateTime.now().millisecondsSinceEpoch.toString(),
                         tableOrCustomer: '${tableObj.name} ($_lunchCovers pers.)',
+                        waiterName: _activeWaiter?.name ?? '',
                         generalNote: [
-                          if (_activeWaiter != null) 'Cam: ${_activeWaiter!.name}',
                           if (chosenFormulas.isNotEmpty) 'Formule: ${chosenFormulas.join(", ")}',
                           if (note.isNotEmpty) note,
                         ].join(' | '),
@@ -1285,7 +1412,7 @@ class _OrdersTabState extends State<OrdersTab> {
   }
 
   // ==========================================================================
-  // MODALITÀ 3: ASPORTO PERSISTENTE CON PRECONTO FINO AD ELIMINAZIONE MANUALE
+  // MODALITÀ 3: ASPORTO PERSISTENTE CON PRECONTO
   // ==========================================================================
   void _createNewTakeawayCustomer() {
     final name = _newTaCustomerCtrl.text.trim().isEmpty
@@ -1356,10 +1483,8 @@ class _OrdersTabState extends State<OrdersTab> {
       tableOrCustomer: 'ASPORTO: ${tab.customerName}',
       pickupTime: tab.pickupTime,
       isPreorder: tab.pickupTime.isNotEmpty,
-      generalNote: [
-        if (_activeWaiter != null) 'Cam: ${_activeWaiter!.name}',
-        if (note.isNotEmpty) note,
-      ].join(' | '),
+      waiterName: _activeWaiter?.name ?? '',
+      generalNote: note,
       createdAt: DateTime.now(),
       items: items,
     );
@@ -1446,12 +1571,10 @@ class _OrdersTabState extends State<OrdersTab> {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Sinistra + Centro: Nuovo cliente asporto + Catalogo Asporto + Carrello
         Expanded(
           flex: 3,
           child: Column(
             children: [
-              // Barra creazione nuovo cliente asporto o azioni sul cliente selezionato
               Container(
                 padding: const EdgeInsets.all(10),
                 color: Colors.white,
@@ -1534,7 +1657,6 @@ class _OrdersTabState extends State<OrdersTab> {
                 ),
               ),
 
-              // Riepilogo ordine asporto attivo
               Container(
                 height: 205,
                 decoration: BoxDecoration(
@@ -1597,7 +1719,7 @@ class _OrdersTabState extends State<OrdersTab> {
                     TextField(
                       controller: _taGeneralNoteCtrl,
                       decoration: const InputDecoration(
-                        hintText: 'Nota generale in fondo alla comanda Asporto...',
+                        hintText: 'Nota generale in fondo alla comanda Asporto (stampata solo se compilata)...',
                         isDense: true,
                         border: OutlineInputBorder(),
                       ),
@@ -1626,7 +1748,6 @@ class _OrdersTabState extends State<OrdersTab> {
           ),
         ),
         const VerticalDivider(width: 1),
-        // Colonna Destra: Clienti Asporto Aperti (restano aperti finché non li chiudi manualmente)
         SizedBox(
           width: 255,
           child: Container(

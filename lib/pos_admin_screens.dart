@@ -199,11 +199,114 @@ class _PosAdminScreenState extends State<PosAdminScreen> with SingleTickerProvid
                   controller: _pinCtrl,
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(
-                    labelText: 'Codice PIN Admin (blocca Scontrini, Etichette, Rete e Gestione)',
+                    labelText: 'Codice PIN Admin',
                     helperText: 'Minimo 4 cifre. Default: 0000',
                     border: OutlineInputBorder(),
                   ),
                   onChanged: (_) => _commit(),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Sezioni Visibili nell\'App & Protezione Password',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 4),
+                const Text('Di default è attiva solo la sezione Comande. Puoi abilitare le altre sezioni qui:',
+                    style: TextStyle(fontSize: 12, color: Colors.blueGrey)),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Mostra sezione Scontrini'),
+                  value: widget.config.showReceiptsTab,
+                  onChanged: (v) {
+                    widget.config.showReceiptsTab = v;
+                    _commit();
+                  },
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Mostra sezione Etichette'),
+                  value: widget.config.showLabelsTab,
+                  onChanged: (v) {
+                    widget.config.showLabelsTab = v;
+                    _commit();
+                  },
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Mostra sezione Stampanti & Rete'),
+                  value: widget.config.showSettingsTab,
+                  onChanged: (v) {
+                    widget.config.showSettingsTab = v;
+                    _commit();
+                  },
+                ),
+                const Divider(),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Proteggi le sezioni extra con PIN Admin'),
+                  subtitle: const Text('Se disattivato, Scontrini/Etichette/Rete si aprono senza password'),
+                  value: widget.config.requirePinForExtraTabs,
+                  onChanged: (v) {
+                    widget.config.requirePinForExtraTabs = v;
+                    _commit();
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Personalizzazione Schermata Principale Comande',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Mostra colonna Preferiti / Rapidi'),
+                  value: widget.config.showFavoritesPanel,
+                  onChanged: (v) {
+                    widget.config.showFavoritesPanel = v;
+                    _commit();
+                  },
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Mostra colonna Conti / Tavoli Aperti'),
+                  value: widget.config.showOpenTablesPanel,
+                  onChanged: (v) {
+                    widget.config.showOpenTablesPanel = v;
+                    _commit();
+                  },
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Mostra barra Nota Rapida diretta in reparto'),
+                  value: widget.config.showQuickNoteBar,
+                  onChanged: (v) {
+                    widget.config.showQuickNoteBar = v;
+                    _commit();
+                  },
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Inverti posizione colonne laterali (Conti Aperti a sinistra / Preferiti a destra)'),
+                  value: widget.config.swapSidePanels,
+                  onChanged: (v) {
+                    widget.config.swapSidePanels = v;
+                    _commit();
+                  },
                 ),
               ],
             ),

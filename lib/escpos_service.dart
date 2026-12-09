@@ -242,6 +242,8 @@ class EscPosService {
       ...sizeNormal,
       ...boldOff,
       ..._txt('Data/Ora: $nowStr | ID #${order.id.substring(order.id.length - 4)}\n'),
+      if (order.waiterName.trim().isNotEmpty)
+        ..._txt('Cameriere: ${order.waiterName.trim()}\n'),
       ..._txt(_divider('-')),
     ];
 
@@ -256,12 +258,12 @@ class EscPosService {
       }
     }
 
-    if (order.generalNote.isNotEmpty) {
+    if (order.generalNote.trim().isNotEmpty) {
       bytes.addAll([
         ..._txt(_divider('-')),
         ...boldOn,
         ...sizeTall,
-        ..._txt('NOTE FINALI: ${order.generalNote}\n'),
+        ..._txt('NOTE FINALI: ${order.generalNote.trim()}\n'),
         ...sizeNormal,
         ...boldOff,
       ]);

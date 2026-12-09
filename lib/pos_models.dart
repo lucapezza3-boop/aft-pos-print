@@ -317,6 +317,14 @@ class PosConfig {
   double coverChargePrice;
   bool autoLunchDay;
   String manualLunchDay;
+  bool showReceiptsTab;
+  bool showLabelsTab;
+  bool showSettingsTab;
+  bool requirePinForExtraTabs;
+  bool showFavoritesPanel;
+  bool showOpenTablesPanel;
+  bool showQuickNoteBar;
+  bool swapSidePanels;
   List<WaiterUser> waiters;
   List<DiningRoom> rooms;
   List<RestaurantTable> tables;
@@ -331,6 +339,14 @@ class PosConfig {
     this.coverChargePrice = 2.0,
     this.autoLunchDay = true,
     this.manualLunchDay = 'Lunedì',
+    this.showReceiptsTab = false,
+    this.showLabelsTab = false,
+    this.showSettingsTab = false,
+    this.requirePinForExtraTabs = true,
+    this.showFavoritesPanel = true,
+    this.showOpenTablesPanel = true,
+    this.showQuickNoteBar = true,
+    this.swapSidePanels = false,
     required this.waiters,
     required this.rooms,
     required this.tables,
@@ -415,6 +431,14 @@ class PosConfig {
         'coverChargePrice': coverChargePrice,
         'autoLunchDay': autoLunchDay,
         'manualLunchDay': manualLunchDay,
+        'showReceiptsTab': showReceiptsTab,
+        'showLabelsTab': showLabelsTab,
+        'showSettingsTab': showSettingsTab,
+        'requirePinForExtraTabs': requirePinForExtraTabs,
+        'showFavoritesPanel': showFavoritesPanel,
+        'showOpenTablesPanel': showOpenTablesPanel,
+        'showQuickNoteBar': showQuickNoteBar,
+        'swapSidePanels': swapSidePanels,
         'waiters': waiters.map((e) => e.toJson()).toList(),
         'rooms': rooms.map((e) => e.toJson()).toList(),
         'tables': tables.map((e) => e.toJson()).toList(),
@@ -441,6 +465,14 @@ class PosConfig {
       coverChargePrice: (j['coverChargePrice'] as num?)?.toDouble() ?? 2.0,
       autoLunchDay: j['autoLunchDay'] ?? true,
       manualLunchDay: j['manualLunchDay'] ?? 'Lunedì',
+      showReceiptsTab: j['showReceiptsTab'] ?? false,
+      showLabelsTab: j['showLabelsTab'] ?? false,
+      showSettingsTab: j['showSettingsTab'] ?? false,
+      requirePinForExtraTabs: j['requirePinForExtraTabs'] ?? true,
+      showFavoritesPanel: j['showFavoritesPanel'] ?? true,
+      showOpenTablesPanel: j['showOpenTablesPanel'] ?? true,
+      showQuickNoteBar: j['showQuickNoteBar'] ?? true,
+      swapSidePanels: j['swapSidePanels'] ?? false,
       waiters: (j['waiters'] as List?)
               ?.map((e) => WaiterUser.fromJson(Map<String, dynamic>.from(e)))
               .toList() ??
