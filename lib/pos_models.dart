@@ -115,8 +115,8 @@ class TableOrderLine {
   String department;
   int course;
   int qty;
-  int sentQty;
-  bool silentRegistered;
+  int sentQty;   // Pezzi effettivamente stampati nei reparti
+  int silentQty; // Pezzi registrati con "Invia senza stampare" (mai stampati)
   String note;
 
   TableOrderLine({
@@ -129,12 +129,20 @@ class TableOrderLine {
     this.course = 1,
     this.qty = 1,
     this.sentQty = 0,
-    this.silentRegistered = false,
+    this.silentQty = 0,
     this.note = '',
   });
 
   double get total => price * qty;
-  int get unsentQty => silentRegistered ? 0 : (qty - sentQty).clamp(0, 999);
+
+  /// Pezzi mai stampati su carta (include sia le aggiunte nuove sia i pezzi "senza stampa")
+  int get unprintedQty => (qty - sentQty).clamp(0, 999);
+
+  /// Pezzi appena aggiunti (né stampati né registrati silenziosamente)
+  int get brandNewQty => (qty - sentQty - silentQty).clamp(0, 999);
+
+  /// Compatibilità: pezzi non ancora stampati
+  int get unsentQty => unprintedQty;
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -146,7 +154,7 @@ class TableOrderLine {
         'course': course,
         'qty': qty,
         'sentQty': sentQty,
-        'silentRegistered': silentRegistered,
+        'silentQty': silentQty,
         'note': note,
       };
 
@@ -160,7 +168,7 @@ class TableOrderLine {
         course: j['course'] ?? 1,
         qty: j['qty'] ?? 1,
         sentQty: j['sentQty'] ?? 0,
-        silentRegistered: j['silentRegistered'] ?? false,
+        silentQty: j['silentQty'] ?? ((j['silentRegistered'] == true) ? (j['qty'] ?? 1) : 0),
         note: j['note'] ?? '',
       );
 }

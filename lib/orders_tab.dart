@@ -286,7 +286,6 @@ class _OrdersTabState extends State<OrdersTab> {
     final idx = tab.lines.indexWhere((l) => l.productId == prod.id && l.note.isEmpty);
     if (idx >= 0) {
       tab.lines[idx].qty++;
-      tab.lines[idx].silentRegistered = false;
     } else {
       tab.lines.add(TableOrderLine(
         id: 'line_${DateTime.now().microsecondsSinceEpoch}',
@@ -330,12 +329,15 @@ class _OrdersTabState extends State<OrdersTab> {
   /// - 'all' = Invia Tutto Insieme
   /// - 'silent' = Invia senza stampare (segna come inviato senza carta)
   Future<String?> _askSendModeDialog({
-    required bool hasCourse1Unsent,
-    required bool hasCourse2Unsent,
-    required bool course1AlreadySent,
-    required bool course2AlreadySent,
+    required bool hasCourse1Unprinted,
+    required bool hasCourse2Unprinted,
+    required bool course1AlreadyPrinted,
+    required bool course2AlreadyPrinted,
+    required bool hasBrandNewItems,
+    required bool hasOlderUnprintedItems,
   }) async {
-    final hasBoth = hasCourse1Unsent && hasCourse2Unsent;
+    final hasBothCourses = hasCourse1Unprinted && hasCourse2Unprinted;
+    final showAdditionsButton = hasBrandNewItems && hasOlderUnprintedItems;
 
     return showDialog<String>(
       context: context,
@@ -345,7 +347,7 @@ class _OrdersTabState extends State<OrdersTab> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (hasBoth)
+            if (hasBothCourses)
               const Padding(
                 padding: EdgeInsets.only(bottom: 10),
                 child: Text(
@@ -353,17 +355,27 @@ class _OrdersTabState extends State<OrdersTab> {
                   style: TextStyle(fontSize: 13),
                 ),
               ),
-            if (hasCourse1Unsent || course1AlreadySent)
+            if (showAdditionsButton)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(backgroundColor: Colors.teal.shade700),
+                  onPressed: () => Navigator.pop(ctx, 'additions'),
+                  icon: const Icon(Icons.person_add_alt_1),
+                  label: const Text('Invia solo le aggiunte (nuovi piatti)'),
+                ),
+              ),
+            if (hasCourse1Unprinted || course1AlreadyPrinted)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: FilledButton.icon(
                   onPressed: () async {
-                    if (!hasCourse1Unsent && course1AlreadySent) {
+                    if (!hasCourse1Unprinted && course1AlreadyPrinted) {
                       final resend = await showDialog<bool>(
                         context: ctx,
                         builder: (c2) => AlertDialog(
-                          title: const Text('1ª Portata già inviata'),
-                          content: const Text('La 1ª Portata risulta già mandata ai reparti. Vuoi mandarla di nuovo?'),
+                          title: const Text('1ª Portata già stampata'),
+                          content: const Text('La 1ª Portata risulta già stampata nei reparti. Vuoi mandarla di nuovo?'),
                           actions: [
                             TextButton(onPressed: () => Navigator.pop(c2, false), child: const Text('No')),
                             FilledButton(onPressed: () => Navigator.pop(c2, true), child: const Text('Sì, Ristampa 1ª')),
@@ -375,22 +387,22 @@ class _OrdersTabState extends State<OrdersTab> {
                     if (ctx.mounted) Navigator.pop(ctx, 'course1');
                   },
                   icon: const Icon(Icons.looks_one),
-                  label: Text(hasCourse1Unsent
+                  label: Text(hasCourse1Unprinted
                       ? 'Invia 1ª Portata (Primi / Pizze / Bar)'
                       : 'Ristampa 1ª Portata (già inviata)'),
                 ),
               ),
-            if (hasCourse2Unsent || course2AlreadySent)
+            if (hasCourse2Unprinted || course2AlreadyPrinted)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: FilledButton.tonalIcon(
                   onPressed: () async {
-                    if (!hasCourse2Unsent && course2AlreadySent) {
+                    if (!hasCourse2Unprinted && course2AlreadyPrinted) {
                       final resend = await showDialog<bool>(
                         context: ctx,
                         builder: (c2) => AlertDialog(
-                          title: const Text('2ª Portata già inviata'),
-                          content: const Text('La 2ª Portata risulta già mandata ai reparti. Vuoi mandarla di nuovo?'),
+                          title: const Text('2ª Portata già stampata'),
+                          content: const Text('La 2ª Portata risulta già stampata nei reparti. Vuoi mandarla di nuovo?'),
                           actions: [
                             TextButton(onPressed: () => Navigator.pop(c2, false), child: const Text('No')),
                             FilledButton(onPressed: () => Navigator.pop(c2, true), child: const Text('Sì, Ristampa 2ª')),
@@ -402,7 +414,7 @@ class _OrdersTabState extends State<OrdersTab> {
                     if (ctx.mounted) Navigator.pop(ctx, 'course2');
                   },
                   icon: const Icon(Icons.looks_two),
-                  label: Text(hasCourse2Unsent
+                  label: Text(hasCourse2Unprinted
                       ? 'Invia 2ª Portata (Secondi / Contorni)'
                       : 'Ristampa 2ª Portata (già inviata)'),
                 ),
@@ -416,9 +428,12 @@ class _OrdersTabState extends State<OrdersTab> {
               ),
             ),
             OutlinedButton.icon(
-              onPressed: () => Navigator.pop(ctx, 'silent'),
+              // Cliccabile SOLO se ci sono articoli nuovi non ancora registrati senza stampa
+              onPressed: hasBrandNewItems ? () => Navigator.pop(ctx, 'silent') : null,
               icon: const Icon(Icons.print_disabled),
-              label: const Text('Invia senza stampare (solo su conto)'),
+              label: Text(hasBrandNewItems
+                  ? 'Invia senza stampare (solo su conto)'
+                  : 'Invia senza stampare (già registrato)'),
             ),
           ],
         ),
@@ -432,67 +447,77 @@ class _OrdersTabState extends State<OrdersTab> {
   Future<void> _sendUnsentTableItems() async {
     if (!_openTables.containsKey(_selectedTableId)) return;
     final tab = _openTables[_selectedTableId]!;
-    final unsent = tab.lines.where((l) => l.unsentQty > 0).toList();
+    final unprinted = tab.lines.where((l) => l.unprintedQty > 0).toList();
+    final brandNew = tab.lines.where((l) => l.brandNewQty > 0).toList();
     final genNote = _orderGeneralNoteCtrl.text.trim();
 
-    final hasCourse1Unsent = unsent.any((l) => l.course == 1);
-    final hasCourse2Unsent = unsent.any((l) => l.course == 2);
-    final course1AlreadySent = tab.lines.any((l) => l.course == 1 && l.sentQty > 0);
-    final course2AlreadySent = tab.lines.any((l) => l.course == 2 && l.sentQty > 0);
+    final hasCourse1Unprinted = unprinted.any((l) => l.course == 1);
+    final hasCourse2Unprinted = unprinted.any((l) => l.course == 2);
+    final course1AlreadyPrinted = tab.lines.any((l) => l.course == 1 && l.sentQty > 0);
+    final course2AlreadyPrinted = tab.lines.any((l) => l.course == 2 && l.sentQty > 0);
+    final hasOlderUnprintedItems = tab.lines.any((l) => l.silentQty > 0 && l.unprintedQty > 0);
 
-    if (unsent.isEmpty && genNote.isEmpty && !course1AlreadySent && !course2AlreadySent) {
+    if (unprinted.isEmpty && genNote.isEmpty && !course1AlreadyPrinted && !course2AlreadyPrinted) {
       widget.onNotify('Nessuna portata o nota da inviare ai reparti.');
       return;
     }
 
     final choice = await _askSendModeDialog(
-      hasCourse1Unsent: hasCourse1Unsent,
-      hasCourse2Unsent: hasCourse2Unsent,
-      course1AlreadySent: course1AlreadySent,
-      course2AlreadySent: course2AlreadySent,
+      hasCourse1Unprinted: hasCourse1Unprinted,
+      hasCourse2Unprinted: hasCourse2Unprinted,
+      course1AlreadyPrinted: course1AlreadyPrinted,
+      course2AlreadyPrinted: course2AlreadyPrinted,
+      hasBrandNewItems: brandNew.isNotEmpty,
+      hasOlderUnprintedItems: hasOlderUnprintedItems,
     );
     if (choice == null) return;
 
-    // Se l'utente sceglie "Invia senza stampare": segna gli articoli non inviati come già gestiti senza stampare
+    // Invia senza stampare: segna come silentQty SOLO i pezzi nuovi, lasciandoli comunque stampabili in futuro
     if (choice == 'silent') {
-      for (final l in unsent) {
-        l.silentRegistered = true;
+      for (final l in brandNew) {
+        l.silentQty = (l.qty - l.sentQty).clamp(0, 999);
       }
       _orderGeneralNoteCtrl.clear();
       await _saveOpenTables();
-      widget.onNotify('Registrato sul conto senza stampare.');
+      widget.onNotify('Registrato sul conto senza stampare (puoi comunque inviarlo in stampa più tardi).');
       return;
     }
 
     List<TableOrderLine> targetLines;
     String courseTag = '';
     bool isReprint = false;
+    bool onlyAdditions = false;
 
-    if (choice == 'course1') {
+    if (choice == 'additions') {
+      targetLines = brandNew;
+      courseTag = ' [AGGIUNTA]';
+      onlyAdditions = true;
+    } else if (choice == 'course1') {
       courseTag = ' [1ª PORTATA]';
-      if (hasCourse1Unsent) {
-        targetLines = unsent.where((l) => l.course == 1).toList();
+      if (hasCourse1Unprinted) {
+        targetLines = unprinted.where((l) => l.course == 1).toList();
       } else {
         targetLines = tab.lines.where((l) => l.course == 1 && l.sentQty > 0).toList();
         isReprint = true;
       }
     } else if (choice == 'course2') {
       courseTag = ' [2ª PORTATA]';
-      if (hasCourse2Unsent) {
-        targetLines = unsent.where((l) => l.course == 2).toList();
+      if (hasCourse2Unprinted) {
+        targetLines = unprinted.where((l) => l.course == 2).toList();
       } else {
         targetLines = tab.lines.where((l) => l.course == 2 && l.sentQty > 0).toList();
         isReprint = true;
       }
     } else {
-      targetLines = unsent;
+      targetLines = unprinted.isNotEmpty ? unprinted : tab.lines.where((l) => l.sentQty > 0).toList();
+      if (unprinted.isEmpty) isReprint = true;
     }
 
     final orderItems = targetLines
         .map((l) => OrderItem(
               id: l.id,
               name: l.name,
-              qty: isReprint ? l.sentQty : l.unsentQty,
+              qty: isReprint ? l.sentQty : (onlyAdditions ? l.brandNewQty : l.unprintedQty),
               department: l.department,
               note: l.note,
             ))
@@ -523,13 +548,14 @@ class _OrdersTabState extends State<OrdersTab> {
             order: kOrder,
             deptItems: dItems,
             deptTitle: dept,
-            isUpdate: isReprint,
+            isUpdate: isReprint || onlyAdditions,
           );
         }
       }
       if (!isReprint) {
         for (final l in targetLines) {
           l.sentQty = l.qty;
+          l.silentQty = 0;
         }
       }
       _orderGeneralNoteCtrl.clear();
@@ -1180,6 +1206,10 @@ class _OrdersTabState extends State<OrdersTab> {
                                 onPressed: () {
                                   if (line.qty > 1) {
                                     line.qty--;
+                                    if (line.sentQty > line.qty) line.sentQty = line.qty;
+                                    if (line.sentQty + line.silentQty > line.qty) {
+                                      line.silentQty = (line.qty - line.sentQty).clamp(0, 999);
+                                    }
                                   } else {
                                     activeTab.lines.removeAt(idx);
                                   }
@@ -1559,10 +1589,12 @@ class _OrdersTabState extends State<OrdersTab> {
                   }
 
                   final choice = await _askSendModeDialog(
-                    hasCourse1Unsent: c1Entries.isNotEmpty,
-                    hasCourse2Unsent: c2Entries.isNotEmpty,
-                    course1AlreadySent: _lunchSentCoursesForTable.contains(1),
-                    course2AlreadySent: _lunchSentCoursesForTable.contains(2),
+                    hasCourse1Unprinted: c1Entries.isNotEmpty,
+                    hasCourse2Unprinted: c2Entries.isNotEmpty,
+                    course1AlreadyPrinted: _lunchSentCoursesForTable.contains(1),
+                    course2AlreadyPrinted: _lunchSentCoursesForTable.contains(2),
+                    hasBrandNewItems: c1Entries.isNotEmpty || c2Entries.isNotEmpty,
+                    hasOlderUnprintedItems: false,
                   );
                   if (choice == null) return;
 
@@ -1695,7 +1727,6 @@ class _OrdersTabState extends State<OrdersTab> {
     final idx = tab.lines.indexWhere((l) => l.productId == prod.id && l.note.isEmpty);
     if (idx >= 0) {
       tab.lines[idx].qty++;
-      tab.lines[idx].silentRegistered = false;
     } else {
       tab.lines.add(TableOrderLine(
         id: 'ta_line_${DateTime.now().microsecondsSinceEpoch}',
@@ -1723,10 +1754,12 @@ class _OrdersTabState extends State<OrdersTab> {
     }
 
     final choice = await _askSendModeDialog(
-      hasCourse1Unsent: unsent.any((l) => l.course == 1),
-      hasCourse2Unsent: unsent.any((l) => l.course == 2),
-      course1AlreadySent: false,
-      course2AlreadySent: false,
+      hasCourse1Unprinted: unsent.any((l) => l.course == 1),
+      hasCourse2Unprinted: unsent.any((l) => l.course == 2),
+      course1AlreadyPrinted: false,
+      course2AlreadyPrinted: false,
+      hasBrandNewItems: unsent.isNotEmpty,
+      hasOlderUnprintedItems: false,
     );
     if (choice == null) return;
 
