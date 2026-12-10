@@ -130,19 +130,19 @@ class _OrdersTabState extends State<OrdersTab> {
 
       if (remote != null && remote['state'] is Map) {
         final st = Map<String, dynamic>.from(remote['state']);
-        final rTables = Map<String, dynamic>.from(st['openTables'] ?? {});
+        final rTables = _asMap(st['openTables']);
         rTables.forEach((k, v) {
           if (!_closedTableIds.contains(k) && v is Map) {
             mergedTables[k] = OpenTableTab.fromJson(Map<String, dynamic>.from(v));
           }
         });
-        final rLunch = Map<String, dynamic>.from(st['openLunchTables'] ?? {});
+        final rLunch = _asMap(st['openLunchTables']);
         rLunch.forEach((k, v) {
           if (v is Map) {
             mergedLunch[k] = OpenLunchTableTab.fromJson(Map<String, dynamic>.from(v));
           }
         });
-        final rTake = Map<String, dynamic>.from(st['openTakeaways'] ?? {});
+        final rTake = _asMap(st['openTakeaways']);
         rTake.forEach((k, v) {
           if (v is Map) {
             mergedTakeaways[k] = TakeawayTab.fromJson(Map<String, dynamic>.from(v));
@@ -191,9 +191,9 @@ class _OrdersTabState extends State<OrdersTab> {
         final remoteCfg = PosConfig.fromJson(Map<String, dynamic>.from(st['posConfig']));
         widget.onPosConfigChanged(remoteCfg);
       }
-      final tMap = Map<String, dynamic>.from(st['openTables'] ?? {});
-      final lMap = Map<String, dynamic>.from(st['openLunchTables'] ?? {});
-      final taMap = Map<String, dynamic>.from(st['openTakeaways'] ?? {});
+      final tMap = _asMap(st['openTables']);
+      final lMap = _asMap(st['openLunchTables']);
+      final taMap = _asMap(st['openTakeaways']);
 
       _openTables = tMap.map((k, v) => MapEntry(k, OpenTableTab.fromJson(Map<String, dynamic>.from(v))));
       _openLunchTables = lMap.map((k, v) => MapEntry(k, OpenLunchTableTab.fromJson(Map<String, dynamic>.from(v))));
@@ -3556,3 +3556,6 @@ class _OrdersTabState extends State<OrdersTab> {
     );
   }
 }
+
+Map<String, dynamic> _asMap(dynamic v) =>
+    v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{};
