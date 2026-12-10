@@ -115,20 +115,27 @@ class _OrdersTabState extends State<OrdersTab> {
 
   Future<void> _pushCloudState() async {
     if (!CloudSyncService.current.enabled) return;
-    final payload = {
-      'posConfig': widget.posConfig.toJson(),
-      'openTables': _openTables.map((k, v) => MapEntry(k, v.toJson())),
-      'openLunchTables': _openLunchTables.map((k, v) => MapEntry(k, v.toJson())),
-      'openTakeaways': _openTakeaways.map((k, v) => MapEntry(k, v.toJson())),
-    };
-    final rev = await CloudSyncService.saveState(payload);
-    if (rev != null && rev > _lastCloudRevision) {
-      _lastCloudRevision = rev;
+    _isPushingState = true;
+    try {
+      final payload = {
+        'posConfig': widget.posConfig.toJson(),
+        'openTables': _openTables.map((k, v) => MapEntry(k, v.toJson())),
+        'openLunchTables': _openLunchTables.map((k, v) => MapEntry(k, v.toJson())),
+        'openTakeaways': _openTakeaways.map((k, v) => MapEntry(k, v.toJson())),
+      };
+      final rev = await CloudSyncService.saveState(payload);
+      if (rev != null && rev > _lastCloudRevision) {
+        _lastCloudRevision = rev;
+      }
+    } finally {
+      _isPushingState = false;
     }
   }
 
+  bool _isPushingState = false;
+
   Future<void> _pullCloudState() async {
-    if (!CloudSyncService.current.enabled) return;
+    if (!CloudSyncService.current.enabled || _isPushingState) return;
     final res = await CloudSyncService.getState();
     if (res == null) return;
     final rev = (res['revision'] as num?)?.toInt() ?? 0;
@@ -952,8 +959,185 @@ class _OrdersTabState extends State<OrdersTab> {
     }
   }
 
+  final GlobalKey<ScaffoldState> _mobileScaffoldKey = GlobalKey<ScaffoldState>();
+
+  String _modeLabel() {
+    switch (_modeIndex) {
+      case 1:
+        return 'Menù Pranzo';
+      case 2:
+        return 'Asporto';
+      default:
+        return 'Ristorante';
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final isMobile = MediaQuery.of(context).size.width < 750;
+
+    if (isMobile) {
+      return Scaffold(
+        key: _mobileScaffoldKey,
+        drawer: Drawer(
+          child: SafeArea(
+            child: ListView(
+              padding: const EdgeInsets.all(12),
+              children: [
+                Text(
+                  widget.posConfig.restaurantName.toUpperCase(),
+                  style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Cameriere: ${_activeWaiter?.name ?? "Non selezionato"}',
+                  style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
+                ),
+                const Divider(height: 20),
+                const Text('MODALITÀ SERVIZIO', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey)),
+                const SizedBox(height: 6),
+                ListTile(
+                  dense: true,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  selected: _modeIndex == 0,
+                  selectedTileColor: const Color(0xFF0F62FE).withValues(alpha: 0.12),
+                  leading: const Icon(Icons.table_restaurant),
+                  title: const Text('Ristorante (Tavoli)', style: TextStyle(fontWeight: FontWeight.bold)),
+                  onTap: () {
+                    setState(() => _modeIndex = 0);
+                    Navigator.pop(context);
+                  },
+                ),
+                ListTile(
+                  dense: true,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  selected: _modeIndex == 1,
+                  selectedTileColor: const Color(0xFF0F62FE).withValues(alpha: 0.12),
+                  leading: const Icon(Icons.lunch_dining),
+                  title: const Text('Menù Pranzo', style: TextStyle(fontWeight: FontWeight.bold)),
+                  onTap: () {
+                    setState(() => _modeIndex = 1);
+                    Navigator.pop(context);
+                  },
+                ),
+                ListTile(
+                  dense: true,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  selected: _modeIndex == 2,
+                  selectedTileColor: const Color(0xFF0F62FE).withValues(alpha: 0.12),
+                  leading: const Icon(Icons.takeout_dining),
+                  title: const Text('Asporto', style: TextStyle(fontWeight: FontWeight.bold)),
+                  onTap: () {
+                    setState(() => _modeIndex = 2);
+                    Navigator.pop(context);
+                  },
+                ),
+                const Divider(height: 20),
+                const Text('IMPOSTAZIONI & SYNC', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey)),
+                ListTile(
+                  dense: true,
+                  leading: Icon(
+                    CloudSyncService.current.enabled ? Icons.cloud_done : Icons.cloud_off,
+                    color: CloudSyncService.current.enabled ? Colors.green : Colors.grey,
+                  ),
+                  title: Text(CloudSyncService.current.isPrintBridge ? 'Cloud + Ponte Stampa' : 'Cloud & Sync 5G'),
+                  subtitle: Text(CloudSyncService.current.venueId),
+                  onTap: () {
+                    Navigator.pop(context);
+                    _openCloudSettingsDialog();
+                  },
+                ),
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.badge),
+                  title: Text('Cameriere: ${_activeWaiter?.name ?? "Seleziona"}'),
+                  onTap: () {
+                    Navigator.pop(context);
+                    _selectWaiterWithPassword();
+                  },
+                ),
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.refresh),
+                  title: const Text('Aggiorna dati dal Cloud ora'),
+                  onTap: () {
+                    Navigator.pop(context);
+                    _pullCloudState();
+                    widget.onNotify('Sincronizzazione Cloud aggiornata');
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+        body: Column(
+          children: [
+            Container(
+              color: const Color(0xFFF3F6FA),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+              child: Row(
+                children: [
+                  IconButton(
+                    tooltip: 'Menu laterale',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                    icon: const Icon(Icons.menu, size: 22),
+                    onPressed: () => _mobileScaffoldKey.currentState?.openDrawer(),
+                  ),
+                  Text(
+                    _modeLabel(),
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                  ),
+                  const Spacer(),
+                  InkWell(
+                    onTap: _openCloudSettingsDialog,
+                    borderRadius: BorderRadius.circular(16),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: CloudSyncService.current.enabled ? Colors.green.shade50 : Colors.grey.shade200,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: CloudSyncService.current.enabled ? Colors.green.shade400 : Colors.grey.shade400,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            CloudSyncService.current.enabled ? Icons.cloud_done : Icons.cloud_off,
+                            size: 13,
+                            color: CloudSyncService.current.enabled ? Colors.green.shade700 : Colors.grey,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            _activeWaiter?.name ?? 'Cloud',
+                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: IndexedStack(
+                index: _modeIndex,
+                children: [
+                  _buildRestaurantWorkspace(),
+                  _buildLunchMenuWorkspace(),
+                  _buildTakeawayWorkspace(),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+
     return Column(
       children: [
         Container(

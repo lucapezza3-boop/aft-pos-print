@@ -181,12 +181,23 @@ class _MainShellState extends State<MainShell> {
 
   void _showMsg(String msg, {bool error = false}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(msg),
-        backgroundColor: error ? Colors.red.shade700 : Colors.green.shade700,
-      ),
-    );
+    final isNarrow = MediaQuery.of(context).size.width < 750;
+    final topOffset = MediaQuery.of(context).size.height - (isNarrow ? 150 : 120);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(msg, style: const TextStyle(fontWeight: FontWeight.bold)),
+          backgroundColor: error ? Colors.red.shade700 : Colors.green.shade700,
+          behavior: SnackBarBehavior.floating,
+          margin: EdgeInsets.only(
+            left: 12,
+            right: 12,
+            bottom: topOffset > 60 ? topOffset : 60,
+          ),
+          duration: const Duration(milliseconds: 1400),
+        ),
+      );
   }
 
   String _formattedItalianDateTime() {
