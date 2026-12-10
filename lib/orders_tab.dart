@@ -53,6 +53,8 @@ class _OrdersTabState extends State<OrdersTab> {
   String _selectedTableId = _quickBarId;
   String? _lastRealTableId;
   String _selectedCategory = 'Tutti';
+  String _searchQuery = '';
+  final TextEditingController _searchCtrl = TextEditingController();
   final _orderGeneralNoteCtrl = TextEditingController();
   final _quickStandaloneNoteCtrl = TextEditingController();
   String _quickNoteDept = 'cucina';
@@ -1527,11 +1529,43 @@ class _OrdersTabState extends State<OrdersTab> {
   // ==========================================================================
   // MODALITÀ 1: RISTORANTE + CONTO VELOCE SEPARATO A SINISTRA DEI TAVOLI
   // ==========================================================================
+  List<PosProduct> _searchProducts() {
+    final q = _normSearch(_searchQuery.trim());
+    return widget.posConfig.products.where((p) => _normSearch(p.name).contains(q)).toList();
+  }
+
+  Widget _buildSearchBar() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 6, 8, 2),
+      child: TextField(
+        controller: _searchCtrl,
+        onChanged: (v) => setState(() => _searchQuery = v),
+        decoration: InputDecoration(
+          hintText: 'Cerca prodotto...',
+          prefixIcon: const Icon(Icons.search, size: 20),
+          suffixIcon: _searchQuery.isEmpty
+              ? null
+              : IconButton(
+                  icon: const Icon(Icons.close, size: 20),
+                  onPressed: () {
+                    _searchCtrl.clear();
+                    setState(() => _searchQuery = '');
+                  },
+                ),
+          isDense: true,
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+        ),
+      ),
+    );
+  }
+
   Widget _buildRestaurantWorkspace() {
     final isMobile = MediaQuery.of(context).size.width < 750;
     final favorites = widget.posConfig.products.where((p) => p.isFavorite).toList();
     final categories = ['Tutti', 'Preferiti', 'Antipasti', 'Primi', 'Secondi', 'Contorni', 'Pizze', 'Dolci', 'Bibite', 'Caffetteria'];
-    final filteredProducts = _selectedCategory == 'Tutti'
+    final filteredProducts = _searchQuery.trim().isNotEmpty
+        ? _searchProducts()
+        : _selectedCategory == 'Tutti'
         ? widget.posConfig.products
         : (_selectedCategory == 'Preferiti'
             ? favorites
@@ -1548,7 +1582,9 @@ class _OrdersTabState extends State<OrdersTab> {
     }
 
     final desktopCats = ['Tutti', 'Antipasti', 'Primi', 'Secondi', 'Contorni', 'Pizze', 'Dolci', 'Bibite', 'Caffetteria'];
-    final desktopProds = _selectedCategory == 'Tutti' || _selectedCategory == 'Preferiti'
+    final desktopProds = _searchQuery.trim().isNotEmpty
+        ? _searchProducts()
+        : _selectedCategory == 'Tutti' || _selectedCategory == 'Preferiti'
         ? widget.posConfig.products
         : widget.posConfig.products.where((p) => p.category == _selectedCategory).toList();
 
@@ -1740,6 +1776,7 @@ class _OrdersTabState extends State<OrdersTab> {
                           ],
                         ),
                       ),
+                    _buildSearchBar(),
                     SizedBox(
                       height: 38,
                       child: ListView.separated(
@@ -2217,6 +2254,7 @@ class _OrdersTabState extends State<OrdersTab> {
           ),
         ),
 
+        _buildSearchBar(),
         SizedBox(
           height: 42,
           child: ListView.separated(
@@ -3569,3 +3607,14 @@ class _OrdersTabState extends State<OrdersTab> {
 
 Map<String, dynamic> _asMap(dynamic v) =>
     v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{};
+
+
+String _normSearch(String s) {
+  const from = 'àáâäèéêëìíîïòóôöùúûüç';
+  const to = 'aaaaeeeeiiiioooouuuuc';
+  var r = s.toLowerCase();
+  for (var i = 0; i < from.length; i++) {
+    r = r.replaceAll(from[i], to[i]);
+  }
+  return r;
+}
