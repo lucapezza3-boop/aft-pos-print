@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+import 'cloud_sync_service.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -275,6 +277,32 @@ class EscPosService {
       ...cutPaper,
     ]);
 
+    if (kIsWeb) {
+      await CloudSyncService.enqueuePrintJob({
+        'type': 'kitchen',
+        'role': printer.role,
+        'deptTitle': deptTitle,
+        'isUpdate': isUpdate,
+        'order': {
+          'id': order.id,
+          'tableOrCustomer': order.tableOrCustomer,
+          'pickupTime': order.pickupTime,
+          'isPreorder': order.isPreorder,
+          'waiterName': order.waiterName,
+          'generalNote': order.generalNote,
+        },
+        'items': deptItems
+            .map((i) => {
+                  'id': i.id,
+                  'name': i.name,
+                  'qty': i.qty,
+                  'department': i.department,
+                  'note': i.note,
+                })
+            .toList(),
+      });
+      return;
+    }
     await sendBytes(printer.ip, printer.port, bytes);
   }
 
@@ -436,6 +464,9 @@ class EscPosService {
       ...cutPaper,
     ]);
 
+    if (kIsWeb) {
+      throw Exception('La stampa scontrino fiscale diretto richiede la Cassa locale');
+    }
     await sendBytes(printer.ip, printer.port, bytes);
   }
 
@@ -475,6 +506,17 @@ class EscPosService {
       ...beep,
       ...cutPaper,
     ];
+    if (kIsWeb) {
+      await CloudSyncService.enqueuePrintJob({
+        'type': 'note',
+        'role': printer.role,
+        'deptTitle': deptTitle,
+        'tableOrCustomer': tableOrCustomer,
+        'noteText': noteText,
+        'waiterName': waiterName,
+      });
+      return;
+    }
     await sendBytes(printer.ip, printer.port, bytes);
   }
 
@@ -541,6 +583,21 @@ class EscPosService {
       ...cutPaper,
     ]);
 
+    if (kIsWeb) {
+      await CloudSyncService.enqueuePrintJob({
+        'type': 'preconto',
+        'role': printer.role,
+        'restaurantName': restaurantName,
+        'tableName': tableName,
+        'roomName': roomName,
+        'covers': covers,
+        'coverPrice': coverPrice,
+        'lines': lines,
+        'waiterName': waiterName,
+        'splitCount': splitCount,
+      });
+      return;
+    }
     await sendBytes(printer.ip, printer.port, bytes);
   }
 }
