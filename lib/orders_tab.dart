@@ -100,17 +100,23 @@ class _OrdersTabState extends State<OrdersTab> {
     _initCloudAndBridge();
   }
 
+  int _mobileSubTab = 0; // 0 = Menu, 1 = Conto, 2 = Conti Aperti
+
   Future<void> _initCloudAndBridge() async {
     await CloudSyncService.load();
     if (mounted) setState(() {});
-    _pullCloudState();
-    _cloudSyncTimer = Timer.periodic(const Duration(seconds: 4), (_) => _pullCloudState());
+    await _pullCloudState();
+    if (CloudSyncService.current.enabled && CloudSyncService.current.isPrintBridge && _lastCloudRevision == 0) {
+      await _pushCloudState();
+    }
+    _cloudSyncTimer = Timer.periodic(const Duration(seconds: 3), (_) => _pullCloudState());
     _bridgePollTimer = Timer.periodic(const Duration(seconds: 2), (_) => _pollAndPrintCloudJobs());
   }
 
   Future<void> _pushCloudState() async {
     if (!CloudSyncService.current.enabled) return;
     final payload = {
+      'posConfig': widget.posConfig.toJson(),
       'openTables': _openTables.map((k, v) => MapEntry(k, v.toJson())),
       'openLunchTables': _openLunchTables.map((k, v) => MapEntry(k, v.toJson())),
       'openTakeaways': _openTakeaways.map((k, v) => MapEntry(k, v.toJson())),
@@ -129,6 +135,10 @@ class _OrdersTabState extends State<OrdersTab> {
     final st = res['state'];
     if (rev > _lastCloudRevision && st is Map) {
       _lastCloudRevision = rev;
+      if (st['posConfig'] is Map && !CloudSyncService.current.isPrintBridge) {
+        final remoteCfg = PosConfig.fromJson(Map<String, dynamic>.from(st['posConfig']));
+        widget.onPosConfigChanged(remoteCfg);
+      }
       final tMap = Map<String, dynamic>.from(st['openTables'] ?? {});
       final lMap = Map<String, dynamic>.from(st['openLunchTables'] ?? {});
       final taMap = Map<String, dynamic>.from(st['openTakeaways'] ?? {});
@@ -296,7 +306,10 @@ class _OrdersTabState extends State<OrdersTab> {
                 ));
                 if (ctx.mounted) Navigator.pop(ctx);
                 setState(() {});
-                _pullCloudState();
+                await _pullCloudState();
+                if (isBridge) {
+                  await _pushCloudState();
+                }
                 widget.onNotify('Impostazioni Cloud & 5G salvate!');
               },
               child: const Text('Salva Cloud'),
@@ -1013,7 +1026,10 @@ class _OrdersTabState extends State<OrdersTab> {
                         MaterialPageRoute(
                           builder: (_) => PosAdminScreen(
                             config: widget.posConfig,
-                            onSave: widget.onPosConfigChanged,
+                            onSave: (cfg) {
+                              widget.onPosConfigChanged(cfg);
+                              _pushCloudState();
+                            },
                           ),
                         ),
                       );
@@ -1097,11 +1113,14 @@ class _OrdersTabState extends State<OrdersTab> {
   // MODALITÀ 1: RISTORANTE + CONTO VELOCE SEPARATO A SINISTRA DEI TAVOLI
   // ==========================================================================
   Widget _buildRestaurantWorkspace() {
+    final isMobile = MediaQuery.of(context).size.width < 750;
     final favorites = widget.posConfig.products.where((p) => p.isFavorite).toList();
-    final categories = ['Tutti', 'Antipasti', 'Primi', 'Secondi', 'Contorni', 'Pizze', 'Dolci', 'Bibite', 'Caffetteria'];
+    final categories = ['Tutti', 'Preferiti', 'Antipasti', 'Primi', 'Secondi', 'Contorni', 'Pizze', 'Dolci', 'Bibite', 'Caffetteria'];
     final filteredProducts = _selectedCategory == 'Tutti'
         ? widget.posConfig.products
-        : widget.posConfig.products.where((p) => p.category == _selectedCategory).toList();
+        : (_selectedCategory == 'Preferiti'
+            ? favorites
+            : widget.posConfig.products.where((p) => p.category == _selectedCategory).toList());
 
     final activeTab = _openTables[_selectedTableId];
     final isQuickBar = _selectedTableId == _quickBarId;
@@ -1109,11 +1128,20 @@ class _OrdersTabState extends State<OrdersTab> {
     final coverCost = isQuickBar ? 0.0 : (currentCovers * widget.posConfig.coverChargePrice);
     final tableGrandTotal = (activeTab?.itemsTotal ?? 0.0) + (activeTab != null ? coverCost : 0.0);
 
+    if (isMobile) {
+      return _buildMobileRestaurantWorkspace(categories, filteredProducts, activeTab, currentCovers, tableGrandTotal, isQuickBar);
+    }
+
+    final desktopCats = ['Tutti', 'Antipasti', 'Primi', 'Secondi', 'Contorni', 'Pizze', 'Dolci', 'Bibite', 'Caffetteria'];
+    final desktopProds = _selectedCategory == 'Tutti' || _selectedCategory == 'Preferiti'
+        ? widget.posConfig.products
+        : widget.posConfig.products.where((p) => p.category == _selectedCategory).toList();
+
     final favPanel = SizedBox(width: 215, child: _buildFavoritesSidebar(favorites));
     final openPanel = SizedBox(width: 245, child: _buildOpenTablesSidebar());
     final centerPanel = Expanded(
       flex: 3,
-      child: _buildCenterMenuAndOrder(categories, filteredProducts, activeTab, currentCovers, tableGrandTotal, isQuickBar),
+      child: _buildCenterMenuAndOrder(desktopCats, desktopProds, activeTab, currentCovers, tableGrandTotal, isQuickBar),
     );
 
     final leftWidget = widget.posConfig.swapSidePanels
@@ -1135,6 +1163,392 @@ class _OrdersTabState extends State<OrdersTab> {
           const VerticalDivider(width: 1),
           rightWidget,
         ],
+      ],
+    );
+  }
+
+  Widget _buildMobileRestaurantWorkspace(
+    List<String> categories,
+    List<PosProduct> products,
+    OpenTableTab? activeTab,
+    int currentCovers,
+    double tableGrandTotal,
+    bool isQuickBar,
+  ) {
+    final totalItemsCount = activeTab?.lines.fold<int>(0, (sum, l) => sum + l.qty) ?? 0;
+    final tableItems = widget.posConfig.tables.map((t) {
+      final r = widget.posConfig.rooms.firstWhere(
+        (rm) => rm.id == t.roomId,
+        orElse: () => DiningRoom(id: '', name: ''),
+      );
+      return DropdownMenuItem(value: t.id, child: Text('${t.name} (${r.name})'));
+    }).toList();
+
+    final dropdownTableId = (!isQuickBar && widget.posConfig.tables.any((t) => t.id == _selectedTableId))
+        ? _selectedTableId
+        : (widget.posConfig.tables.any((t) => t.id == _lastRealTableId)
+            ? _lastRealTableId
+            : (widget.posConfig.tables.isNotEmpty ? widget.posConfig.tables.first.id : null));
+
+    return Column(
+      children: [
+        // Barra superiore compatta Tavolo + Coperti + Conto Veloce
+        Container(
+          color: Colors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: DropdownButtonFormField<String>(
+                  value: dropdownTableId,
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    labelText: isQuickBar ? 'Conto Veloce attivo' : 'Tavolo',
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    border: const OutlineInputBorder(),
+                  ),
+                  items: tableItems,
+                  onChanged: (v) {
+                    if (v != null) {
+                      setState(() {
+                        _lastRealTableId = v;
+                        _selectedTableId = v;
+                      });
+                    }
+                  },
+                ),
+              ),
+              const SizedBox(width: 6),
+              if (!isQuickBar)
+                Container(
+                  decoration: BoxDecoration(
+                    border: Border.all(color: Colors.grey.shade400),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        padding: const EdgeInsets.all(4),
+                        constraints: const BoxConstraints(),
+                        icon: const Icon(Icons.remove, size: 18),
+                        onPressed: () {
+                          final tab = _getOrCreateActiveTab();
+                          if (tab.covers > 0) tab.covers--;
+                          _saveOpenTables();
+                        },
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: Text('$currentCovers cop.', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                      ),
+                      IconButton(
+                        padding: const EdgeInsets.all(4),
+                        constraints: const BoxConstraints(),
+                        icon: const Icon(Icons.add, size: 18),
+                        onPressed: () {
+                          final tab = _getOrCreateActiveTab();
+                          tab.covers++;
+                          _saveOpenTables();
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              const SizedBox(width: 6),
+              IconButton.filledTonal(
+                tooltip: 'Conto Veloce',
+                style: IconButton.styleFrom(
+                  backgroundColor: isQuickBar ? Colors.orange.shade700 : null,
+                  foregroundColor: isQuickBar ? Colors.white : Colors.orange.shade800,
+                ),
+                onPressed: () => setState(() => _selectedTableId = _quickBarId),
+                icon: const Icon(Icons.flash_on, size: 20),
+              ),
+            ],
+          ),
+        ),
+
+        // Contenuto centrale della scheda mobile selezionata
+        Expanded(
+          child: _mobileSubTab == 0
+              ? Column(
+                  children: [
+                    SizedBox(
+                      height: 40,
+                      child: ListView.separated(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        scrollDirection: Axis.horizontal,
+                        itemCount: categories.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 6),
+                        itemBuilder: (_, i) {
+                          final c = categories[i];
+                          return ChoiceChip(
+                            label: Text(c, style: const TextStyle(fontSize: 12)),
+                            selected: _selectedCategory == c,
+                            onSelected: (_) => setState(() => _selectedCategory = c),
+                          );
+                        },
+                      ),
+                    ),
+                    Expanded(
+                      child: GridView.builder(
+                        padding: const EdgeInsets.all(8),
+                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 3,
+                          childAspectRatio: 1.15,
+                          crossAxisSpacing: 6,
+                          mainAxisSpacing: 6,
+                        ),
+                        itemCount: products.length,
+                        itemBuilder: (_, i) {
+                          final prod = products[i];
+                          final isBar = prod.department == 'bar';
+                          return Material(
+                            color: isBar ? const Color(0xFFE0F2FE) : Colors.white,
+                            borderRadius: BorderRadius.circular(10),
+                            elevation: 1,
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(10),
+                              onTap: () {
+                                _addProductToTable(prod);
+                                widget.onNotify('+ ${prod.name}');
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.all(6),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: isBar ? Colors.lightBlue.shade400 : Colors.grey.shade300,
+                                  ),
+                                ),
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Text(
+                                      prod.name,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      'EUR ${prod.price.toStringAsFixed(2)}',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: isBar ? Colors.blue.shade800 : const Color(0xFF0F62FE),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                )
+              : (_mobileSubTab == 1
+                  ? Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: Column(
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                isQuickBar ? 'Conto Veloce' : '${activeTab?.tableName ?? "Tavolo"} ($currentCovers cop.)',
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                              ),
+                              Row(
+                                children: [
+                                  FilledButton.tonalIcon(
+                                    onPressed: _printTablePreconto,
+                                    icon: const Icon(Icons.receipt, size: 18),
+                                    label: const Text('Preconto'),
+                                  ),
+                                  if (activeTab != null) ...[
+                                    const SizedBox(width: 6),
+                                    IconButton(
+                                      tooltip: 'Chiudi Tavolo',
+                                      onPressed: _confirmAndCloseTable,
+                                      icon: const Icon(Icons.delete_forever, color: Colors.red),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ],
+                          ),
+                          const Divider(),
+                          Expanded(
+                            child: activeTab == null || activeTab.lines.isEmpty
+                                ? const Center(child: Text('Nessun articolo nel conto. Vai su "Menu" e tocca i piatti.'))
+                                : ListView.separated(
+                                    itemCount: activeTab.lines.length,
+                                    separatorBuilder: (_, __) => const Divider(height: 1),
+                                    itemBuilder: (_, idx) {
+                                      final line = activeTab.lines[idx];
+                                      return Padding(
+                                        padding: const EdgeInsets.symmetric(vertical: 6),
+                                        child: Row(
+                                          children: [
+                                            Expanded(
+                                              child: InkWell(
+                                                onTap: () async {
+                                                  final res = await _editNoteDialog(line.name, line.note);
+                                                  if (res != null) {
+                                                    line.note = res;
+                                                    _saveOpenTables();
+                                                  }
+                                                },
+                                                child: Column(
+                                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                                  children: [
+                                                    Text(
+                                                      '${line.name} [${line.course == 2 ? "2ª" : "1ª"}]',
+                                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                                                    ),
+                                                    Text(
+                                                      line.note.isNotEmpty ? '✎ ${line.note}' : '+ aggiungi nota',
+                                                      style: const TextStyle(
+                                                        color: Colors.red,
+                                                        fontWeight: FontWeight.bold,
+                                                        fontSize: 12,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
+                                            IconButton(
+                                              padding: EdgeInsets.zero,
+                                              constraints: const BoxConstraints(),
+                                              icon: Icon(
+                                                line.course == 2 ? Icons.looks_two : Icons.looks_one,
+                                                color: line.course == 2 ? Colors.deepPurple : Colors.teal,
+                                              ),
+                                              onPressed: () {
+                                                line.course = line.course == 1 ? 2 : 1;
+                                                _saveOpenTables();
+                                              },
+                                            ),
+                                            const SizedBox(width: 6),
+                                            IconButton(
+                                              padding: EdgeInsets.zero,
+                                              constraints: const BoxConstraints(),
+                                              icon: const Icon(Icons.remove_circle_outline),
+                                              onPressed: () {
+                                                if (line.qty > 1) {
+                                                  line.qty--;
+                                                  if (line.sentQty > line.qty) line.sentQty = line.qty;
+                                                } else {
+                                                  activeTab.lines.removeAt(idx);
+                                                }
+                                                _saveOpenTables();
+                                              },
+                                            ),
+                                            Padding(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6),
+                                              child: Text('${line.qty}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                                            ),
+                                            IconButton(
+                                              padding: EdgeInsets.zero,
+                                              constraints: const BoxConstraints(),
+                                              icon: const Icon(Icons.add_circle_outline),
+                                              onPressed: () {
+                                                line.qty++;
+                                                _saveOpenTables();
+                                              },
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                    },
+                                  ),
+                          ),
+                          const SizedBox(height: 6),
+                          TextField(
+                            controller: _orderGeneralNoteCtrl,
+                            decoration: const InputDecoration(
+                              hintText: 'Note generali comanda...',
+                              isDense: true,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: double.infinity,
+                            child: FilledButton.icon(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: Colors.green.shade600,
+                                padding: const EdgeInsets.symmetric(vertical: 14),
+                              ),
+                              onPressed: _sendUnsentTableItems,
+                              icon: const Icon(Icons.print),
+                              label: Text(
+                                'STAMPA COMANDA • EUR ${tableGrandTotal.toStringAsFixed(2)}',
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  : _buildOpenTablesSidebar()),
+        ),
+
+        // Barra di navigazione mobile a 3 tasti (Menu / Riepilogo Conto / Tavoli Aperti)
+        Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            border: Border(top: BorderSide(color: Colors.grey.shade300)),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: _mobileSubTab == 0 ? const Color(0xFF0F62FE) : null,
+                    foregroundColor: _mobileSubTab == 0 ? Colors.white : null,
+                  ),
+                  onPressed: () => setState(() => _mobileSubTab = 0),
+                  icon: const Icon(Icons.restaurant_menu, size: 18),
+                  label: const Text('Menu'),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: _mobileSubTab == 1 ? Colors.green.shade700 : null,
+                    foregroundColor: _mobileSubTab == 1 ? Colors.white : null,
+                  ),
+                  onPressed: () => setState(() => _mobileSubTab = 1),
+                  icon: const Icon(Icons.shopping_cart_checkout, size: 18),
+                  label: Text('Conto ($totalItemsCount)'),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: _mobileSubTab == 2 ? Colors.deepOrange : null,
+                    foregroundColor: _mobileSubTab == 2 ? Colors.white : null,
+                  ),
+                  onPressed: () => setState(() => _mobileSubTab = 2),
+                  icon: const Icon(Icons.table_bar, size: 18),
+                  label: Text('Aperti (${_openTables.length})'),
+                ),
+              ),
+            ],
+          ),
+        ),
       ],
     );
   }
