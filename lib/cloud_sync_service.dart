@@ -15,7 +15,7 @@ class CloudSettings {
     this.baseUrl = 'https://menudelgiorno.online/pos/api.php',
     this.venueId = 'ristorante1',
     this.secretKey = '1234',
-    this.isPrintBridge = false,
+    this.isPrintBridge = !kIsWeb,
   });
 
   Map<String, dynamic> toJson() => {
