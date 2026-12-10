@@ -116,6 +116,8 @@ class _OrdersTabState extends State<OrdersTab> {
 
   bool _isPushingState = false;
   final Set<String> _closedTableIds = {};
+  final Set<String> _closedLunchIds = {};
+  final Set<String> _closedTakeawayIds = {};
   String _bridgeLastStatus = 'In attesa di controllo...';
 
   Future<void> _pushCloudState() async {
@@ -138,13 +140,13 @@ class _OrdersTabState extends State<OrdersTab> {
         });
         final rLunch = _asMap(st['openLunchTables']);
         rLunch.forEach((k, v) {
-          if (v is Map) {
+          if (!_closedLunchIds.contains(k) && v is Map) {
             mergedLunch[k] = OpenLunchTableTab.fromJson(Map<String, dynamic>.from(v));
           }
         });
         final rTake = _asMap(st['openTakeaways']);
         rTake.forEach((k, v) {
-          if (v is Map) {
+          if (!_closedTakeawayIds.contains(k) && v is Map) {
             mergedTakeaways[k] = TakeawayTab.fromJson(Map<String, dynamic>.from(v));
           }
         });
@@ -172,7 +174,11 @@ class _OrdersTabState extends State<OrdersTab> {
       if (rev != null && rev > _lastCloudRevision) {
         _lastCloudRevision = rev;
       }
-      _closedTableIds.clear();
+      if (rev != null) {
+        _closedTableIds.clear();
+        _closedLunchIds.clear();
+        _closedTakeawayIds.clear();
+      }
       if (mounted) setState(() {});
     } finally {
       _isPushingState = false;
@@ -1176,6 +1182,8 @@ class _OrdersTabState extends State<OrdersTab> {
     );
 
     if (confirmed == true) {
+      final closedId = _selectedTableId;
+      if (closedId != null) _closedTableIds.add(closedId);
       _openTables.remove(_selectedTableId);
       await _saveOpenTables();
       widget.onNotify('Conto chiuso e "$name" liberato.');
@@ -2625,6 +2633,7 @@ class _OrdersTabState extends State<OrdersTab> {
       ),
     );
     if (confirmed == true) {
+      _closedLunchIds.add(tableId);
       _openLunchTables.remove(tableId);
       await _saveOpenLunchTables();
       widget.onNotify('Tavolo pranzo "${tab.tableName}" chiuso.');
@@ -3301,6 +3310,7 @@ class _OrdersTabState extends State<OrdersTab> {
       ),
     );
     if (confirmed == true) {
+      _closedTakeawayIds.add(id);
       _openTakeaways.remove(id);
       if (_selectedTakeawayId == id) {
         _selectedTakeawayId = _openTakeaways.isNotEmpty ? _openTakeaways.keys.first : null;
