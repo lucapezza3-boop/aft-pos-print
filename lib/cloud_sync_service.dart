@@ -5,32 +5,63 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class CloudSettings {
   bool enabled;
+  String venueName;
   String baseUrl;
   String venueId;
   String secretKey;
+  String androidApkUrl;
   bool isPrintBridge;
 
   CloudSettings({
     this.enabled = false,
+    this.venueName = 'Ristorante',
     this.baseUrl = 'https://menudelgiorno.online/pos/api.php',
     this.venueId = 'ristorante1',
     this.secretKey = '1234',
+    this.androidApkUrl = 'https://menudelgiorno.online/pos/aft-pos.apk',
     this.isPrintBridge = !kIsWeb,
   });
 
+  static String slugifyVenue(String input) {
+    final cleaned = input
+        .toLowerCase()
+        .trim()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
+        .replaceAll(RegExp(r'^_+|_+$'), '');
+    return cleaned.isEmpty ? 'ristorante1' : cleaned;
+  }
+
+  String get waiterWebQrUrl {
+    var webBase = baseUrl.trim();
+    if (webBase.endsWith('/api.php')) {
+      webBase = webBase.substring(0, webBase.length - 8);
+    }
+    if (!webBase.endsWith('/')) {
+      webBase = '$webBase/';
+    }
+    return Uri.parse(webBase).replace(queryParameters: {
+      'venue': venueId.trim().isEmpty ? 'ristorante1' : venueId.trim(),
+      'secret': secretKey.trim().isEmpty ? '1234' : secretKey.trim(),
+    }).toString();
+  }
+
   Map<String, dynamic> toJson() => {
         'enabled': enabled,
+        'venueName': venueName,
         'baseUrl': baseUrl,
         'venueId': venueId,
         'secretKey': secretKey,
+        'androidApkUrl': androidApkUrl,
         'isPrintBridge': isPrintBridge,
       };
 
   factory CloudSettings.fromJson(Map<String, dynamic> j) => CloudSettings(
         enabled: j['enabled'] ?? kIsWeb,
+        venueName: j['venueName'] ?? 'Ristorante',
         baseUrl: j['baseUrl'] ?? 'https://menudelgiorno.online/pos/api.php',
         venueId: j['venueId'] ?? 'ristorante1',
         secretKey: j['secretKey'] ?? '1234',
+        androidApkUrl: j['androidApkUrl'] ?? 'https://menudelgiorno.online/pos/aft-pos.apk',
         isPrintBridge: !kIsWeb && (j['isPrintBridge'] ?? false),
       );
 }
@@ -46,6 +77,19 @@ class CloudSyncService {
       current = CloudSettings.fromJson(Map<String, dynamic>.from(jsonDecode(raw)));
     } else if (kIsWeb) {
       current = CloudSettings(enabled: true);
+    }
+    if (kIsWeb) {
+      final qp = Uri.base.queryParameters;
+      final qVenue = (qp['venue'] ?? '').trim();
+      final qSecret = (qp['secret'] ?? '').trim();
+      if (qVenue.isNotEmpty) {
+        current.enabled = true;
+        current.venueId = CloudSettings.slugifyVenue(qVenue);
+        if (qSecret.isNotEmpty) {
+          current.secretKey = qSecret;
+        }
+        await save(current);
+      }
     }
     return current;
   }
@@ -66,10 +110,8 @@ class CloudSyncService {
       });
       final res = await http.get(uri).timeout(const Duration(seconds: 6));
       if (res.statusCode == 200) {
-        final decoded = jsonDecode(res.body);
-        if (decoded is Map<String, dynamic> && decoded['ok'] == true) {
-          return decoded;
-        }
+        final d = jsonDecode(res.body);
+        if (d is Map<String, dynamic> && d['ok'] == true) return d;
       }
     } catch (_) {}
     return null;
@@ -91,9 +133,9 @@ class CloudSyncService {
           )
           .timeout(const Duration(seconds: 6));
       if (res.statusCode == 200) {
-        final decoded = jsonDecode(res.body);
-        if (decoded is Map<String, dynamic> && decoded['ok'] == true) {
-          return (decoded['revision'] as num?)?.toInt();
+        final d = jsonDecode(res.body);
+        if (d is Map<String, dynamic> && d['ok'] == true) {
+          return (d['revision'] as num?)?.toInt();
         }
       }
     } catch (_) {}
@@ -115,8 +157,8 @@ class CloudSyncService {
         )
         .timeout(const Duration(seconds: 8));
     if (res.statusCode == 200) {
-      final decoded = jsonDecode(res.body);
-      return decoded is Map<String, dynamic> && decoded['ok'] == true;
+      final d = jsonDecode(res.body);
+      return d is Map<String, dynamic> && d['ok'] == true;
     }
     throw Exception('Server Cloud HTTP ${res.statusCode}');
   }
@@ -131,9 +173,9 @@ class CloudSyncService {
       });
       final res = await http.get(uri).timeout(const Duration(seconds: 5));
       if (res.statusCode == 200) {
-        final decoded = jsonDecode(res.body);
-        if (decoded is Map<String, dynamic> && decoded['ok'] == true) {
-          return (decoded['jobs'] as List? ?? [])
+        final d = jsonDecode(res.body);
+        if (d is Map<String, dynamic> && d['ok'] == true) {
+          return (d['jobs'] as List? ?? [])
               .map((e) => Map<String, dynamic>.from(e))
               .toList();
         }

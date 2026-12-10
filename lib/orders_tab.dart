@@ -1,3 +1,4 @@
+import 'package:qr_flutter/qr_flutter.dart';
 import 'cloud_sync_service.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -115,6 +116,7 @@ class _OrdersTabState extends State<OrdersTab> {
 
   bool _isPushingState = false;
   final Set<String> _closedTableIds = {};
+  String _bridgeLastStatus = 'In attesa di controllo...';
 
   Future<void> _pushCloudState() async {
     if (!CloudSyncService.current.enabled) return;
@@ -202,7 +204,9 @@ class _OrdersTabState extends State<OrdersTab> {
 
   Future<void> _pollAndPrintCloudJobs() async {
     if (!CloudSyncService.current.enabled || !CloudSyncService.current.isPrintBridge) return;
+    final nowH = DateFormat('HH:mm:ss').format(DateTime.now());
     final jobs = await CloudSyncService.pollPrintJobs();
+    _bridgeLastStatus = 'Attivo ($nowH) • Locale: ${CloudSyncService.current.venueId} • Coda: ${jobs.length}';
     for (final job in jobs) {
       final jobId = (job['id'] ?? '').toString();
       if (jobId.isEmpty || _processedJobIds.contains(jobId)) continue;
@@ -281,91 +285,265 @@ class _OrdersTabState extends State<OrdersTab> {
   }
 
   Future<void> _openCloudSettingsDialog() async {
+    // Richiede PIN Amministratore per proteggere la configurazione del cliente
+    final authorized = await widget.onVerifyAdminPin();
+    if (!authorized || !mounted) return;
+
     final cfg = CloudSyncService.current;
     bool enabled = cfg.enabled;
     bool isBridge = cfg.isPrintBridge;
-    final urlCtrl = TextEditingController(text: cfg.baseUrl);
-    final venueCtrl = TextEditingController(text: cfg.venueId);
+    final venueNameCtrl = TextEditingController(text: cfg.venueName);
+    final venueIdCtrl = TextEditingController(text: cfg.venueId);
     final secretCtrl = TextEditingController(text: cfg.secretKey);
+    final urlCtrl = TextEditingController(text: cfg.baseUrl);
+    final apkCtrl = TextEditingController(text: cfg.androidApkUrl);
 
     await showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          title: const Text('Cloud & Sync 5G (menudelgiorno.online)'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+        builder: (ctx, setDlg) {
+          final previewSettings = CloudSettings(
+            enabled: enabled,
+            venueName: venueNameCtrl.text.trim(),
+            baseUrl: urlCtrl.text.trim(),
+            venueId: venueIdCtrl.text.trim(),
+            secretKey: secretCtrl.text.trim(),
+            androidApkUrl: apkCtrl.text.trim(),
+            isPrintBridge: isBridge,
+          );
+          final webQrData = previewSettings.waiterWebQrUrl;
+          final apkQrData = apkCtrl.text.trim();
+
+          return AlertDialog(
+            title: const Row(
               children: [
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Attiva Sincronizzazione Cloud & 5G'),
-                  subtitle: const Text('Collega iPhone Safari, Android e Cassa in tempo reale'),
-                  value: enabled,
-                  onChanged: (v) => setDlg(() => enabled = v),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: urlCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'URL API Server',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: venueCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'ID Locale / Ristorante (es. ristorante1)',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: secretCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Chiave Sicurezza Cloud',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Questo dispositivo è la CASSA PONTE STAMPA'),
-                  subtitle: const Text('Attiva SOLO sul PC/Mac/Tablet in ristorante collegato alle stampanti'),
-                  value: isBridge,
-                  onChanged: (v) => setDlg(() => isBridge = v),
-                ),
+                Icon(Icons.qr_code_2, color: Color(0xFF0F62FE)),
+                SizedBox(width: 8),
+                Expanded(child: Text('Configurazione Cliente & QR Palmari')),
               ],
             ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
-            FilledButton(
-              onPressed: () async {
-                await CloudSyncService.save(CloudSettings(
-                  enabled: enabled,
-                  baseUrl: urlCtrl.text.trim(),
-                  venueId: venueCtrl.text.trim(),
-                  secretKey: secretCtrl.text.trim(),
-                  isPrintBridge: isBridge,
-                ));
-                if (ctx.mounted) Navigator.pop(ctx);
-                setState(() {});
-                await _pullCloudState();
-                if (isBridge) {
-                  await _pushCloudState();
-                }
-                widget.onNotify('Impostazioni Cloud & 5G salvate!');
-              },
-              child: const Text('Salva Cloud'),
+            content: SizedBox(
+              width: 560,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Attiva Cloud Multi-Palmare', style: TextStyle(fontWeight: FontWeight.bold)),
+                      subtitle: const Text('Collega iPhone Web App e Android a questa cassa'),
+                      value: enabled,
+                      onChanged: (v) => setDlg(() => enabled = v),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: venueNameCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Nome Ristorante / Cliente (es. Pizzeria Da Mario)',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      onChanged: (val) {
+                        setDlg(() {
+                          venueIdCtrl.text = CloudSettings.slugifyVenue(val);
+                        });
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          flex: 2,
+                          child: TextField(
+                            controller: venueIdCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'Spazio Server (ID Univoco)',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                            onChanged: (_) => setDlg(() {}),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: secretCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'PIN Locale',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                            onChanged: (_) => setDlg(() {}),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Questa è la CASSA CENTRALE (Ponte Stampa)', style: TextStyle(fontWeight: FontWeight.bold)),
+                      subtitle: Text(
+                        isBridge ? _bridgeLastStatus : 'Attiva SOLO sul PC/Mac/Tablet collegato alle stampanti',
+                        style: TextStyle(fontSize: 12, color: isBridge ? Colors.green.shade800 : Colors.grey.shade700),
+                      ),
+                      value: isBridge,
+                      onChanged: (v) => setDlg(() => isBridge = v),
+                    ),
+                    if (isBridge) ...[
+                      const SizedBox(height: 4),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          await CloudSyncService.save(previewSettings);
+                          await _pollAndPrintCloudJobs();
+                          setDlg(() {});
+                          widget.onNotify('Controllo ponte eseguito: $_bridgeLastStatus');
+                        },
+                        icon: const Icon(Icons.print, size: 18),
+                        label: const Text('Controlla & Stampa Coda Adesso'),
+                      ),
+                    ],
+                    const Divider(height: 24),
+                    const Text(
+                      'QR CODE PER I CAMERIERI (Inquadra con la fotocamera)',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: Colors.blue.shade50,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: Colors.blue.shade200),
+                            ),
+                            child: Column(
+                              children: [
+                                const Text(
+                                  '1. iPhone / Web App',
+                                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                ),
+                                const SizedBox(height: 6),
+                                Container(
+                                  color: Colors.white,
+                                  padding: const EdgeInsets.all(6),
+                                  child: QrImageView(
+                                    data: webQrData,
+                                    version: QrVersions.auto,
+                                    size: 145,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                SelectableText(
+                                  webQrData,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(fontSize: 10, color: Colors.black87),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: Colors.green.shade50,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: Colors.green.shade200),
+                            ),
+                            child: Column(
+                              children: [
+                                const Text(
+                                  '2. Scarica App Android',
+                                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                ),
+                                const SizedBox(height: 6),
+                                Container(
+                                  color: Colors.white,
+                                  padding: const EdgeInsets.all(6),
+                                  child: QrImageView(
+                                    data: apkQrData.isEmpty ? 'https://menudelgiorno.online/pos/' : apkQrData,
+                                    version: QrVersions.auto,
+                                    size: 145,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                SelectableText(
+                                  apkQrData,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(fontSize: 10, color: Colors.black87),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      title: const Text('Impostazioni Avanzate Server & APK', style: TextStyle(fontSize: 12)),
+                      children: [
+                        TextField(
+                          controller: urlCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'URL API Server',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                          onChanged: (_) => setDlg(() {}),
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: apkCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'URL Download APK Android',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                          onChanged: (_) => setDlg(() {}),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
             ),
-          ],
-        ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
+              FilledButton.icon(
+                onPressed: () async {
+                  final saved = CloudSettings(
+                    enabled: enabled,
+                    venueName: venueNameCtrl.text.trim().isEmpty ? 'Ristorante' : venueNameCtrl.text.trim(),
+                    baseUrl: urlCtrl.text.trim(),
+                    venueId: CloudSettings.slugifyVenue(venueIdCtrl.text),
+                    secretKey: secretCtrl.text.trim().isEmpty ? '1234' : secretCtrl.text.trim(),
+                    androidApkUrl: apkCtrl.text.trim(),
+                    isPrintBridge: isBridge,
+                  );
+                  await CloudSyncService.save(saved);
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  setState(() {});
+                  if (isBridge) {
+                    // Pubblica subito menu, sale, tavoli e camerieri di questa cassa sul nuovo spazio cliente
+                    await _pushCloudState();
+                    await _pollAndPrintCloudJobs();
+                  } else {
+                    await _pullCloudState();
+                  }
+                  widget.onNotify('Cliente "${saved.venueName}" salvato (${saved.venueId})!');
+                },
+                icon: const Icon(Icons.save),
+                label: const Text('Salva Cliente & Attiva Sync'),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

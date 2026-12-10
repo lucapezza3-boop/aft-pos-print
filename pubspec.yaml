@@ -45,6 +45,7 @@ dependencies:
   shelf_web_socket: ^3.0.0
   web_socket_channel: ^3.0.3
   http: ^1.2.2
+  qr_flutter: ^4.1.0
   intl: ^0.20.3
   path_provider: ^2.1.6
 

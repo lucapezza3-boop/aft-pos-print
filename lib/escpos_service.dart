@@ -243,7 +243,7 @@ class EscPosService {
         ..._txt('PRENOTO ORE: ${order.pickupTime}\n'),
       ...sizeNormal,
       ...boldOff,
-      ..._txt('Data/Ora: $nowStr | ID #${order.id.substring(order.id.length - 4)}\n'),
+      ..._txt('Data/Ora: $nowStr | ID #${(order.id.length >= 4 ? order.id.substring(order.id.length - 4) : order.id)}\n'),
       if (order.waiterName.trim().isNotEmpty)
         ..._txt('Cameriere: ${order.waiterName.trim()}\n'),
       ..._txt(_divider('-')),
