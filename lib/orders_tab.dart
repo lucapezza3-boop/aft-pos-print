@@ -127,8 +127,14 @@ class _OrdersTabState extends State<OrdersTab> {
   final Set<String> _closedTakeawayIds = {};
   String _bridgeLastStatus = 'In attesa di controllo...';
 
+  bool _pendingCloudPush = false;
+
   Future<void> _pushCloudState() async {
     if (!CloudSyncService.current.enabled) return;
+    if (_isPushingState) {
+      _pendingCloudPush = true;
+      return;
+    }
     _isPushingState = true;
     try {
       // Prima scarica l'ultimo stato dal server per fondere i tavoli degli altri dispositivi
@@ -189,15 +195,20 @@ class _OrdersTabState extends State<OrdersTab> {
       if (mounted) setState(() {});
     } finally {
       _isPushingState = false;
+      if (_pendingCloudPush) {
+        _pendingCloudPush = false;
+        Future.microtask(_pushCloudState);
+      }
     }
   }
 
   Future<void> _pullCloudState() async {
-    if (!CloudSyncService.current.enabled || _isPushingState) return;
+    if (!CloudSyncService.current.enabled || _isPushingState || _pendingCloudPush) return;
+    final wasFirstPull = !_hasPulledCloudState;
     final res = await CloudSyncService.getState();
     _hasPulledCloudState = true;
     if (res == null) {
-      if (mounted) setState(() {});
+      if (wasFirstPull && mounted) setState(() {});
       return;
     }
     final rev = (res['revision'] as num?)?.toInt() ?? 0;
@@ -212,11 +223,32 @@ class _OrdersTabState extends State<OrdersTab> {
       final lMap = _asMap(st['openLunchTables']);
       final taMap = _asMap(st['openTakeaways']);
 
-      _openTables = tMap.map((k, v) => MapEntry(k, OpenTableTab.fromJson(Map<String, dynamic>.from(v))));
-      _openLunchTables = lMap.map((k, v) => MapEntry(k, OpenLunchTableTab.fromJson(Map<String, dynamic>.from(v))));
-      _openTakeaways = taMap.map((k, v) => MapEntry(k, TakeawayTab.fromJson(Map<String, dynamic>.from(v))));
+      final nextTables = <String, OpenTableTab>{};
+      tMap.forEach((k, v) {
+        if (!_closedTableIds.contains(k) && v is Map) {
+          nextTables[k] = OpenTableTab.fromJson(Map<String, dynamic>.from(v));
+        }
+      });
+      final nextLunch = <String, OpenLunchTableTab>{};
+      lMap.forEach((k, v) {
+        if (!_closedLunchIds.contains(k) && v is Map) {
+          nextLunch[k] = OpenLunchTableTab.fromJson(Map<String, dynamic>.from(v));
+        }
+      });
+      final nextTakeaways = <String, TakeawayTab>{};
+      taMap.forEach((k, v) {
+        if (!_closedTakeawayIds.contains(k) && v is Map) {
+          nextTakeaways[k] = TakeawayTab.fromJson(Map<String, dynamic>.from(v));
+        }
+      });
+
+      _openTables = nextTables;
+      _openLunchTables = nextLunch;
+      _openTakeaways = nextTakeaways;
+      if (mounted) setState(() {});
+    } else if (wasFirstPull && mounted) {
+      setState(() {});
     }
-    if (mounted) setState(() {});
   }
 
   Future<void> _pollAndPrintCloudJobs() async {
