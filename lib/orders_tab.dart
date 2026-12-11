@@ -302,13 +302,13 @@ class _OrdersTabState extends State<OrdersTab> {
   }
 
   Future<void> _openCloudSettingsDialog() async {
-    // Richiede PIN Amministratore per proteggere la configurazione del cliente
     final authorized = await widget.onVerifyAdminPin();
     if (!authorized || !mounted) return;
 
     final cfg = CloudSyncService.current;
     bool enabled = cfg.enabled;
     bool isBridge = cfg.isPrintBridge;
+    bool qrUnlocked = false;
     final venueNameCtrl = TextEditingController(text: cfg.venueName);
     final venueIdCtrl = TextEditingController(text: cfg.venueId);
     final secretCtrl = TextEditingController(text: cfg.secretKey);
@@ -351,7 +351,10 @@ class _OrdersTabState extends State<OrdersTab> {
                       title: const Text('Attiva Cloud Multi-Palmare', style: TextStyle(fontWeight: FontWeight.bold)),
                       subtitle: const Text('Collega iPhone Web App e Android a questa cassa'),
                       value: enabled,
-                      onChanged: (v) => setDlg(() => enabled = v),
+                      onChanged: (v) => setDlg(() {
+                        enabled = v;
+                        qrUnlocked = false;
+                      }),
                     ),
                     const SizedBox(height: 8),
                     TextField(
@@ -364,6 +367,7 @@ class _OrdersTabState extends State<OrdersTab> {
                       onChanged: (val) {
                         setDlg(() {
                           venueIdCtrl.text = CloudSettings.slugifyVenue(val);
+                          qrUnlocked = false;
                         });
                       },
                     ),
@@ -379,7 +383,7 @@ class _OrdersTabState extends State<OrdersTab> {
                               border: OutlineInputBorder(),
                               isDense: true,
                             ),
-                            onChanged: (_) => setDlg(() {}),
+                            onChanged: (_) => setDlg(() => qrUnlocked = false),
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -391,10 +395,39 @@ class _OrdersTabState extends State<OrdersTab> {
                               border: OutlineInputBorder(),
                               isDense: true,
                             ),
-                            onChanged: (_) => setDlg(() {}),
+                            onChanged: (_) => setDlg(() => qrUnlocked = false),
                           ),
                         ),
                       ],
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton.icon(
+                      onPressed: () async {
+                        final cleanName = venueNameCtrl.text.trim().isEmpty ? 'Ristorante' : venueNameCtrl.text.trim();
+                        final saved = CloudSettings(
+                          enabled: enabled,
+                          venueName: cleanName,
+                          baseUrl: urlCtrl.text.trim(),
+                          venueId: CloudSettings.slugifyVenue(venueIdCtrl.text),
+                          secretKey: secretCtrl.text.trim().isEmpty ? '1234' : secretCtrl.text.trim(),
+                          androidApkUrl: apkCtrl.text.trim(),
+                          isPrintBridge: isBridge,
+                        );
+                        await CloudSyncService.save(saved);
+                        widget.posConfig.restaurantName = cleanName;
+                        widget.onPosConfigChanged(widget.posConfig);
+                        if (isBridge) {
+                          await _pushCloudState();
+                          await _pollAndPrintCloudJobs();
+                        } else {
+                          await _pullCloudState();
+                        }
+                        if (mounted) setState(() {});
+                        setDlg(() => qrUnlocked = true);
+                        widget.onNotify('Cliente "${saved.venueName}" salvato (${saved.venueId})!');
+                      },
+                      icon: const Icon(Icons.qr_code),
+                      label: const Text('Salva Cliente & Ottieni QR Code'),
                     ),
                     const SizedBox(height: 8),
                     SwitchListTile(
@@ -420,119 +453,98 @@ class _OrdersTabState extends State<OrdersTab> {
                         label: const Text('Controlla & Stampa Coda Adesso'),
                       ),
                     ],
-                    const Divider(height: 24),
-                    const Text(
-                      'QR CODE PER I CAMERIERI (Inquadra con la fotocamera)',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: Colors.blue.shade50,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: Colors.blue.shade200),
-                            ),
-                            child: Column(
-                              children: [
-                                const Text(
-                                  '1. iPhone / Web App',
-                                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                                ),
-                                const SizedBox(height: 6),
-                                Container(
-                                  color: Colors.white,
-                                  padding: const EdgeInsets.all(6),
-                                  child: QrImageView(
-                                    data: webQrData,
-                                    version: QrVersions.auto,
-                                    size: 145,
+                    if (qrUnlocked) ...[
+                      const Divider(height: 24),
+                      const Text(
+                        'QR CODE PER I CAMERIERI (Inquadra con la fotocamera)',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Container(
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: Colors.blue.shade50,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: Colors.blue.shade200),
+                              ),
+                              child: Column(
+                                children: [
+                                  const Text(
+                                    '1. iPhone / Web App',
+                                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                                   ),
-                                ),
-                                const SizedBox(height: 6),
-                                SelectableText(
-                                  webQrData,
-                                  textAlign: TextAlign.center,
-                                  style: const TextStyle(fontSize: 10, color: Colors.black87),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: Colors.green.shade50,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: Colors.green.shade200),
-                            ),
-                            child: Column(
-                              children: [
-                                const Text(
-                                  '2. Scarica App Android',
-                                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                                ),
-                                const SizedBox(height: 6),
-                                Container(
-                                  color: Colors.white,
-                                  padding: const EdgeInsets.all(6),
-                                  child: QrImageView(
-                                    data: apkQrData.isEmpty ? 'https://menudelgiorno.online/pos/' : apkQrData,
-                                    version: QrVersions.auto,
-                                    size: 145,
+                                  const SizedBox(height: 6),
+                                  Container(
+                                    color: Colors.white,
+                                    padding: const EdgeInsets.all(6),
+                                    child: QrImageView(
+                                      data: webQrData,
+                                      version: QrVersions.auto,
+                                      size: 145,
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(height: 6),
-                                SelectableText(
-                                  apkQrData,
-                                  textAlign: TextAlign.center,
-                                  style: const TextStyle(fontSize: 10, color: Colors.black87),
-                                ),
-                              ],
+                                  const SizedBox(height: 6),
+                                  SelectableText(
+                                    webQrData,
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(fontSize: 10, color: Colors.black87),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    ExpansionTile(
-                      tilePadding: EdgeInsets.zero,
-                      title: const Text('Impostazioni Avanzate Server & APK', style: TextStyle(fontSize: 12)),
-                      children: [
-                        TextField(
-                          controller: urlCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'URL API Server',
-                            border: OutlineInputBorder(),
-                            isDense: true,
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Container(
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: Colors.green.shade50,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: Colors.green.shade200),
+                              ),
+                              child: Column(
+                                children: [
+                                  const Text(
+                                    '2. Scarica App Android',
+                                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Container(
+                                    color: Colors.white,
+                                    padding: const EdgeInsets.all(6),
+                                    child: QrImageView(
+                                      data: apkQrData.isEmpty ? webQrData : apkQrData,
+                                      version: QrVersions.auto,
+                                      size: 145,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  SelectableText(
+                                    apkQrData,
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(fontSize: 10, color: Colors.black87),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
-                          onChanged: (_) => setDlg(() {}),
-                        ),
-                        const SizedBox(height: 8),
-                        TextField(
-                          controller: apkCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'URL Download APK Android',
-                            border: OutlineInputBorder(),
-                            isDense: true,
-                          ),
-                          onChanged: (_) => setDlg(() {}),
-                        ),
-                      ],
-                    ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               ),
             ),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
-              if (!kIsWeb)
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Chiudi'),
+              ),
+              if (qrUnlocked && !kIsWeb)
                 OutlinedButton.icon(
                   onPressed: () async {
                     try {
@@ -552,34 +564,6 @@ class _OrdersTabState extends State<OrdersTab> {
                   icon: const Icon(Icons.print),
                   label: const Text('Stampa QR su Scontrino'),
                 ),
-              FilledButton.icon(
-                onPressed: () async {
-                  final cleanName = venueNameCtrl.text.trim().isEmpty ? 'Ristorante' : venueNameCtrl.text.trim();
-                  final saved = CloudSettings(
-                    enabled: enabled,
-                    venueName: cleanName,
-                    baseUrl: urlCtrl.text.trim(),
-                    venueId: CloudSettings.slugifyVenue(venueIdCtrl.text),
-                    secretKey: secretCtrl.text.trim().isEmpty ? '1234' : secretCtrl.text.trim(),
-                    androidApkUrl: apkCtrl.text.trim(),
-                    isPrintBridge: isBridge,
-                  );
-                  await CloudSyncService.save(saved);
-                  widget.posConfig.restaurantName = cleanName;
-                  widget.onPosConfigChanged(widget.posConfig);
-                  if (ctx.mounted) Navigator.pop(ctx);
-                  setState(() {});
-                  if (isBridge) {
-                    await _pushCloudState();
-                    await _pollAndPrintCloudJobs();
-                  } else {
-                    await _pullCloudState();
-                  }
-                  widget.onNotify('Cliente "${saved.venueName}" salvato (${saved.venueId})!');
-                },
-                icon: const Icon(Icons.save),
-                label: const Text('Salva Cliente & Attiva Sync'),
-              ),
             ],
           );
         },
@@ -587,13 +571,6 @@ class _OrdersTabState extends State<OrdersTab> {
     );
   }
 
-  @override
-  void dispose() {
-    _dayRolloverTimer?.cancel();
-    _cloudSyncTimer?.cancel();
-    _bridgePollTimer?.cancel();
-    super.dispose();
-  }
 
   Future<void> _initDailyState() async {
     final prefs = await SharedPreferences.getInstance();
