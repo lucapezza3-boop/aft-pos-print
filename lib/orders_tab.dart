@@ -115,19 +115,43 @@ class _OrdersTabState extends State<OrdersTab> {
     if (mounted) setState(() {});
     await _pullCloudState();
     if (CloudSyncService.current.enabled && CloudSyncService.current.isPrintBridge && _lastCloudRevision == 0) {
-      await _pushCloudState();
+      _scheduleCloudPush();
     }
     _cloudSyncTimer = Timer.periodic(const Duration(seconds: 3), (_) => _pullCloudState());
     _bridgePollTimer = Timer.periodic(const Duration(seconds: 2), (_) => _pollAndPrintCloudJobs());
   }
 
   bool _isPushingState = false;
-  final Set<String> _closedTableIds = {};
-  final Set<String> _closedLunchIds = {};
-  final Set<String> _closedTakeawayIds = {};
+  final Map<String, DateTime> _closedTableUntil = {};
+  final Map<String, DateTime> _closedLunchUntil = {};
+  final Map<String, DateTime> _closedTakeawayUntil = {};
   String _bridgeLastStatus = 'In attesa di controllo...';
 
   bool _pendingCloudPush = false;
+  Timer? _pushDebounceTimer;
+
+  bool _isClosedRecently(Map<String, DateTime> map, String id) {
+    final exp = map[id];
+    if (exp == null) return false;
+    if (DateTime.now().isAfter(exp)) {
+      map.remove(id);
+      return false;
+    }
+    return true;
+  }
+
+  void _markClosed(Map<String, DateTime> map, String? id) {
+    if (id == null || id.isEmpty) return;
+    map[id] = DateTime.now().add(const Duration(seconds: 15));
+  }
+
+  void _scheduleCloudPush() {
+    if (!CloudSyncService.current.enabled) return;
+    _pushDebounceTimer?.cancel();
+    _pushDebounceTimer = Timer(const Duration(milliseconds: 350), () {
+      _pushCloudState();
+    });
+  }
 
   Future<void> _pushCloudState() async {
     if (!CloudSyncService.current.enabled) return;
@@ -147,19 +171,19 @@ class _OrdersTabState extends State<OrdersTab> {
         final st = Map<String, dynamic>.from(remote['state']);
         final rTables = _asMap(st['openTables']);
         rTables.forEach((k, v) {
-          if (!_closedTableIds.contains(k) && v is Map) {
+          if (!_isClosedRecently(_closedTableUntil, k) && v is Map) {
             mergedTables[k] = OpenTableTab.fromJson(Map<String, dynamic>.from(v));
           }
         });
         final rLunch = _asMap(st['openLunchTables']);
         rLunch.forEach((k, v) {
-          if (!_closedLunchIds.contains(k) && v is Map) {
+          if (!_isClosedRecently(_closedLunchUntil, k) && v is Map) {
             mergedLunch[k] = OpenLunchTableTab.fromJson(Map<String, dynamic>.from(v));
           }
         });
         final rTake = _asMap(st['openTakeaways']);
         rTake.forEach((k, v) {
-          if (!_closedTakeawayIds.contains(k) && v is Map) {
+          if (!_isClosedRecently(_closedTakeawayUntil, k) && v is Map) {
             mergedTakeaways[k] = TakeawayTab.fromJson(Map<String, dynamic>.from(v));
           }
         });
@@ -167,11 +191,20 @@ class _OrdersTabState extends State<OrdersTab> {
 
       // Sovrascrivi/aggiungi i tavoli locali aggiornati su questo dispositivo
       _openTables.forEach((k, v) {
-        _closedTableIds.remove(k);
-        mergedTables[k] = v;
+        if (!_isClosedRecently(_closedTableUntil, k)) {
+          mergedTables[k] = v;
+        }
       });
-      _openLunchTables.forEach((k, v) => mergedLunch[k] = v);
-      _openTakeaways.forEach((k, v) => mergedTakeaways[k] = v);
+      _openLunchTables.forEach((k, v) {
+        if (!_isClosedRecently(_closedLunchUntil, k)) {
+          mergedLunch[k] = v;
+        }
+      });
+      _openTakeaways.forEach((k, v) {
+        if (!_isClosedRecently(_closedTakeawayUntil, k)) {
+          mergedTakeaways[k] = v;
+        }
+      });
 
       _openTables = mergedTables;
       _openLunchTables = mergedLunch;
@@ -186,11 +219,6 @@ class _OrdersTabState extends State<OrdersTab> {
       final rev = await CloudSyncService.saveState(payload);
       if (rev != null && rev > _lastCloudRevision) {
         _lastCloudRevision = rev;
-      }
-      if (rev != null) {
-        _closedTableIds.clear();
-        _closedLunchIds.clear();
-        _closedTakeawayIds.clear();
       }
       if (mounted) setState(() {});
     } finally {
@@ -225,19 +253,19 @@ class _OrdersTabState extends State<OrdersTab> {
 
       final nextTables = <String, OpenTableTab>{};
       tMap.forEach((k, v) {
-        if (!_closedTableIds.contains(k) && v is Map) {
+        if (!_isClosedRecently(_closedTableUntil, k) && v is Map) {
           nextTables[k] = OpenTableTab.fromJson(Map<String, dynamic>.from(v));
         }
       });
       final nextLunch = <String, OpenLunchTableTab>{};
       lMap.forEach((k, v) {
-        if (!_closedLunchIds.contains(k) && v is Map) {
+        if (!_isClosedRecently(_closedLunchUntil, k) && v is Map) {
           nextLunch[k] = OpenLunchTableTab.fromJson(Map<String, dynamic>.from(v));
         }
       });
       final nextTakeaways = <String, TakeawayTab>{};
       taMap.forEach((k, v) {
-        if (!_closedTakeawayIds.contains(k) && v is Map) {
+        if (!_isClosedRecently(_closedTakeawayUntil, k) && v is Map) {
           nextTakeaways[k] = TakeawayTab.fromJson(Map<String, dynamic>.from(v));
         }
       });
@@ -449,7 +477,7 @@ class _OrdersTabState extends State<OrdersTab> {
                         widget.posConfig.restaurantName = cleanName;
                         widget.onPosConfigChanged(widget.posConfig);
                         if (isBridge) {
-                          await _pushCloudState();
+                          _scheduleCloudPush();
                           await _pollAndPrintCloudJobs();
                         } else {
                           await _pullCloudState();
@@ -853,7 +881,7 @@ class _OrdersTabState extends State<OrdersTab> {
 
   OpenTableTab _getOrCreateActiveTab() {
     if (_selectedTableId == _quickBarId) {
-      _closedTableIds.remove(_selectedTableId);
+      _closedTableUntil.remove(_selectedTableId);
     return _openTables.putIfAbsent(
         _quickBarId,
         () => OpenTableTab(
@@ -876,7 +904,7 @@ class _OrdersTabState extends State<OrdersTab> {
       (r) => r.id == table.roomId,
       orElse: () => DiningRoom(id: 'r1', name: 'Sala'),
     );
-    _closedTableIds.remove(_selectedTableId);
+    _closedTableUntil.remove(_selectedTableId);
     return _openTables.putIfAbsent(
       table.id,
       () => OpenTableTab(
@@ -1225,7 +1253,7 @@ class _OrdersTabState extends State<OrdersTab> {
 
     if (confirmed == true) {
       final closedId = _selectedTableId;
-      if (closedId != null) _closedTableIds.add(closedId);
+      if (closedId != null) _markClosed(_closedTableUntil, closedId);
       _openTables.remove(_selectedTableId);
       await _saveOpenTables();
       widget.onNotify('Conto chiuso e "$name" liberato.');
@@ -2953,7 +2981,7 @@ class _OrdersTabState extends State<OrdersTab> {
       ),
     );
     if (confirmed == true) {
-      _closedLunchIds.add(tableId);
+      _markClosed(_closedLunchUntil, tableId);
       _openLunchTables.remove(tableId);
       await _saveOpenLunchTables();
       widget.onNotify('Tavolo pranzo "${tab.tableName}" chiuso.');
@@ -3630,7 +3658,7 @@ class _OrdersTabState extends State<OrdersTab> {
       ),
     );
     if (confirmed == true) {
-      _closedTakeawayIds.add(id);
+      _markClosed(_closedTakeawayUntil, id);
       _openTakeaways.remove(id);
       if (_selectedTakeawayId == id) {
         _selectedTakeawayId = _openTakeaways.isNotEmpty ? _openTakeaways.keys.first : null;
