@@ -124,7 +124,13 @@ class CloudSyncService {
     return null;
   }
 
-  static Future<int?> saveState(Map<String, dynamic> state) async {
+  static Future<int?> saveState(
+    Map<String, dynamic> state, {
+    List<String> closedTableIds = const [],
+    List<String> closedLunchIds = const [],
+    List<String> closedTakeawayIds = const [],
+    void Function(Map<String, dynamic> mergedState)? onMergedState,
+  }) async {
     if (!current.enabled || current.baseUrl.trim().isEmpty) return null;
     try {
       final res = await http
@@ -136,12 +142,18 @@ class CloudSyncService {
               'venue': current.venueId.trim(),
               'secret': current.secretKey.trim(),
               'state': state,
+              'closedTableIds': closedTableIds,
+              'closedLunchIds': closedLunchIds,
+              'closedTakeawayIds': closedTakeawayIds,
             }),
           )
           .timeout(const Duration(seconds: 6));
       if (res.statusCode == 200) {
         final d = jsonDecode(res.body);
         if (d is Map<String, dynamic> && d['ok'] == true) {
+          if (onMergedState != null && d['state'] is Map) {
+            onMergedState(Map<String, dynamic>.from(d['state']));
+          }
           return (d['revision'] as num?)?.toInt();
         }
       }

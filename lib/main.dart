@@ -357,54 +357,31 @@ class _MainShellState extends State<MainShell> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Row(
-          children: [
-            StreamBuilder<int>(
-              stream: Stream.periodic(const Duration(seconds: 1), (x) => x),
-              builder: (_, __) => Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF0F62FE).withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.access_time, size: 16, color: Color(0xFF0F62FE)),
-                    const SizedBox(width: 6),
-                    Text(
-                      _formattedItalianDateTime(),
-                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF0F62FE)),
-                    ),
-                  ],
-                ),
-              ),
+        toolbarHeight: 34,
+        titleSpacing: 12,
+        title: InkWell(
+          onTap: () => setState(() {}),
+          borderRadius: BorderRadius.circular(8),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: const Color(0xFF0F62FE).withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: const Color(0xFF0F62FE).withValues(alpha: 0.25)),
             ),
-            const SizedBox(width: 12),
-            const Text('AFT Pos-Print', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
-          ],
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.access_time, size: 13, color: Color(0xFF0F62FE)),
+                const SizedBox(width: 5),
+                Text(
+                  _formattedItalianDateTime(),
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF0F62FE)),
+                ),
+              ],
+            ),
+          ),
         ),
-        actions: [
-          AnimatedBuilder(
-            animation: _sync,
-            builder: (_, __) => Padding(
-              padding: const EdgeInsets.only(right: 16),
-              child: Chip(
-                avatar: Icon(
-                  _sync.isMaster ? Icons.hub : Icons.sync,
-                  size: 16,
-                  color: _sync.isConnected ? Colors.green : Colors.orange,
-                ),
-                label: Text(
-                  _sync.isMaster
-                      ? 'Centrale (${_sync.localIp})'
-                      : (_sync.isConnected ? 'Sync: ${_sync.masterIp}' : 'Offline'),
-                  style: const TextStyle(fontSize: 12),
-                ),
-              ),
-            ),
-          )
-        ],
       ),
       body: tabEntries[safeIndex].page,
       bottomNavigationBar: tabEntries.length > 1
