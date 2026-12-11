@@ -241,7 +241,7 @@ class _OrdersTabState extends State<OrdersTab> {
     }
     final rev = (res['revision'] as num?)?.toInt() ?? 0;
     final st = res['state'];
-    if (rev > _lastCloudRevision && st is Map) {
+    if (rev != _lastCloudRevision && st is Map) {
       _lastCloudRevision = rev;
       if (st['posConfig'] is Map && !CloudSyncService.current.isPrintBridge) {
         final remoteCfg = PosConfig.fromJson(Map<String, dynamic>.from(st['posConfig']));

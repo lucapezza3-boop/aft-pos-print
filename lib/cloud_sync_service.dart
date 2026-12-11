@@ -107,8 +107,15 @@ class CloudSyncService {
         'action': 'get_state',
         'venue': current.venueId.trim(),
         'secret': current.secretKey.trim(),
+        '_t': DateTime.now().millisecondsSinceEpoch.toString(),
       });
-      final res = await http.get(uri).timeout(const Duration(seconds: 6));
+      final res = await http.get(
+        uri,
+        headers: const {
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+          'Pragma': 'no-cache',
+        },
+      ).timeout(const Duration(seconds: 6));
       if (res.statusCode == 200) {
         final d = jsonDecode(res.body);
         if (d is Map<String, dynamic> && d['ok'] == true) return d;
