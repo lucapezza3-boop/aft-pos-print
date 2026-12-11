@@ -368,7 +368,11 @@ class _OrdersTabState extends State<OrdersTab> {
     final cfg = CloudSyncService.current;
     bool enabled = cfg.enabled;
     bool isBridge = cfg.isPrintBridge;
-    bool qrUnlocked = false;
+    bool savedOnce = cfg.enabled && cfg.venueId.trim().isNotEmpty;
+    String savedName = cfg.venueName.trim();
+    String savedVenueId = cfg.venueId.trim();
+    String savedSecret = cfg.secretKey.trim();
+
     final venueNameCtrl = TextEditingController(text: cfg.venueName);
     final venueIdCtrl = TextEditingController(text: cfg.venueId);
     final secretCtrl = TextEditingController(text: cfg.secretKey);
@@ -379,12 +383,21 @@ class _OrdersTabState extends State<OrdersTab> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) {
+          final currentSlug = CloudSettings.slugifyVenue(venueIdCtrl.text);
+          final currentName = venueNameCtrl.text.trim();
+          final currentSecret = secretCtrl.text.trim();
+          final isSameSavedClient = savedOnce &&
+              enabled &&
+              currentName == savedName &&
+              currentSlug == savedVenueId &&
+              currentSecret == savedSecret;
+
           final previewSettings = CloudSettings(
             enabled: enabled,
-            venueName: venueNameCtrl.text.trim(),
+            venueName: currentName,
             baseUrl: urlCtrl.text.trim(),
-            venueId: venueIdCtrl.text.trim(),
-            secretKey: secretCtrl.text.trim(),
+            venueId: currentSlug,
+            secretKey: currentSecret,
             androidApkUrl: apkCtrl.text.trim(),
             isPrintBridge: isBridge,
           );
@@ -411,10 +424,7 @@ class _OrdersTabState extends State<OrdersTab> {
                       title: const Text('Attiva Cloud Multi-Palmare', style: TextStyle(fontWeight: FontWeight.bold)),
                       subtitle: const Text('Collega iPhone Web App e Android a questa cassa'),
                       value: enabled,
-                      onChanged: (v) => setDlg(() {
-                        enabled = v;
-                        qrUnlocked = false;
-                      }),
+                      onChanged: (v) => setDlg(() => enabled = v),
                     ),
                     const SizedBox(height: 8),
                     TextField(
@@ -427,7 +437,6 @@ class _OrdersTabState extends State<OrdersTab> {
                       onChanged: (val) {
                         setDlg(() {
                           venueIdCtrl.text = CloudSettings.slugifyVenue(val);
-                          qrUnlocked = false;
                         });
                       },
                     ),
@@ -443,7 +452,7 @@ class _OrdersTabState extends State<OrdersTab> {
                               border: OutlineInputBorder(),
                               isDense: true,
                             ),
-                            onChanged: (_) => setDlg(() => qrUnlocked = false),
+                            onChanged: (_) => setDlg(() {}),
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -455,7 +464,7 @@ class _OrdersTabState extends State<OrdersTab> {
                               border: OutlineInputBorder(),
                               isDense: true,
                             ),
-                            onChanged: (_) => setDlg(() => qrUnlocked = false),
+                            onChanged: (_) => setDlg(() {}),
                           ),
                         ),
                       ],
@@ -464,26 +473,42 @@ class _OrdersTabState extends State<OrdersTab> {
                     FilledButton.icon(
                       onPressed: () async {
                         final cleanName = venueNameCtrl.text.trim().isEmpty ? 'Ristorante' : venueNameCtrl.text.trim();
+                        final cleanVenueId = CloudSettings.slugifyVenue(venueIdCtrl.text);
+                        final cleanSecret = secretCtrl.text.trim().isEmpty ? '1234' : secretCtrl.text.trim();
+                        final sameVenueAsBefore = CloudSyncService.current.venueId == cleanVenueId;
+
                         final saved = CloudSettings(
                           enabled: enabled,
                           venueName: cleanName,
                           baseUrl: urlCtrl.text.trim(),
-                          venueId: CloudSettings.slugifyVenue(venueIdCtrl.text),
-                          secretKey: secretCtrl.text.trim().isEmpty ? '1234' : secretCtrl.text.trim(),
+                          venueId: cleanVenueId,
+                          secretKey: cleanSecret,
                           androidApkUrl: apkCtrl.text.trim(),
                           isPrintBridge: isBridge,
                         );
                         await CloudSyncService.save(saved);
                         widget.posConfig.restaurantName = cleanName;
                         widget.onPosConfigChanged(widget.posConfig);
-                        if (isBridge) {
-                          _scheduleCloudPush();
-                          await _pollAndPrintCloudJobs();
-                        } else {
-                          await _pullCloudState();
+
+                        if (enabled) {
+                          if (sameVenueAsBefore) {
+                            await _pullCloudState();
+                          }
+                          if (isBridge) {
+                            await _pushCloudState();
+                            await _pollAndPrintCloudJobs();
+                          } else if (!sameVenueAsBefore) {
+                            await _pullCloudState();
+                          }
                         }
+
                         if (mounted) setState(() {});
-                        setDlg(() => qrUnlocked = true);
+                        setDlg(() {
+                          savedOnce = enabled && cleanVenueId.isNotEmpty;
+                          savedName = cleanName;
+                          savedVenueId = cleanVenueId;
+                          savedSecret = cleanSecret;
+                        });
                         widget.onNotify('Cliente "${saved.venueName}" salvato (${saved.venueId})!');
                       },
                       icon: const Icon(Icons.qr_code),
@@ -513,7 +538,7 @@ class _OrdersTabState extends State<OrdersTab> {
                         label: const Text('Controlla & Stampa Coda Adesso'),
                       ),
                     ],
-                    if (qrUnlocked) ...[
+                    if (isSameSavedClient) ...[
                       const Divider(height: 24),
                       const Text(
                         'QR CODE PER I CAMERIERI (Inquadra con la fotocamera)',
@@ -604,15 +629,15 @@ class _OrdersTabState extends State<OrdersTab> {
                 onPressed: () => Navigator.pop(ctx),
                 child: const Text('Chiudi'),
               ),
-              if (qrUnlocked && !kIsWeb)
+              if (isSameSavedClient && !kIsWeb)
                 OutlinedButton.icon(
                   onPressed: () async {
                     try {
                       final printer = widget.getPrinterByRole('default');
                       await EscPosService.printClientQrSheet(
                         printer: printer,
-                        venueName: venueNameCtrl.text.trim().isEmpty ? 'Ristorante' : venueNameCtrl.text.trim(),
-                        venueId: CloudSettings.slugifyVenue(venueIdCtrl.text),
+                        venueName: currentName.isEmpty ? 'Ristorante' : currentName,
+                        venueId: currentSlug,
                         webQrUrl: webQrData,
                         androidApkUrl: apkQrData,
                       );
