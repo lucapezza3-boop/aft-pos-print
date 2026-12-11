@@ -468,7 +468,7 @@ class PosConfig {
       adminPin: '0000',
       coverChargePrice: 2.0,
       waiters: [
-        WaiterUser(id: 'w1', name: 'Emilio', pin: '1234'),
+        WaiterUser(id: 'w1', name: 'Cameriere 1', pin: '1234'),
       ],
       rooms: [
         DiningRoom(id: 'r1', name: 'Sala Principale'),

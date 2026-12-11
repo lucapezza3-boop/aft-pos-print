@@ -106,6 +106,7 @@ class _OrdersTabState extends State<OrdersTab> {
 
   int _mobileSubTab = 0; // 0 = Menu, 1 = Conto, 2 = Conti Aperti
   bool _waiterUnlocked = false;
+  bool _hasPulledCloudState = false;
   String? _lockSelectedWaiterId;
   final TextEditingController _lockWaiterPinCtrl = TextEditingController();
 
@@ -194,7 +195,11 @@ class _OrdersTabState extends State<OrdersTab> {
   Future<void> _pullCloudState() async {
     if (!CloudSyncService.current.enabled || _isPushingState) return;
     final res = await CloudSyncService.getState();
-    if (res == null) return;
+    _hasPulledCloudState = true;
+    if (res == null) {
+      if (mounted) setState(() {});
+      return;
+    }
     final rev = (res['revision'] as num?)?.toInt() ?? 0;
     final st = res['state'];
     if (rev > _lastCloudRevision && st is Map) {
@@ -210,8 +215,8 @@ class _OrdersTabState extends State<OrdersTab> {
       _openTables = tMap.map((k, v) => MapEntry(k, OpenTableTab.fromJson(Map<String, dynamic>.from(v))));
       _openLunchTables = lMap.map((k, v) => MapEntry(k, OpenLunchTableTab.fromJson(Map<String, dynamic>.from(v))));
       _openTakeaways = taMap.map((k, v) => MapEntry(k, TakeawayTab.fromJson(Map<String, dynamic>.from(v))));
-      if (mounted) setState(() {});
     }
+    if (mounted) setState(() {});
   }
 
   Future<void> _pollAndPrintCloudJobs() async {
@@ -1305,9 +1310,10 @@ class _OrdersTabState extends State<OrdersTab> {
 
   Widget _buildWaiterLockScreen() {
     final waiters = widget.posConfig.waiters;
-    if (waiters.isNotEmpty && (_lockSelectedWaiterId == null || !waiters.any((w) => w.id == _lockSelectedWaiterId))) {
-      _lockSelectedWaiterId = waiters.first.id;
+    if (_lockSelectedWaiterId != null && !waiters.any((w) => w.id == _lockSelectedWaiterId)) {
+      _lockSelectedWaiterId = null;
     }
+    final isSyncingInitial = CloudSyncService.current.enabled && !_hasPulledCloudState;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF3F6FB),
@@ -1346,9 +1352,20 @@ class _OrdersTabState extends State<OrdersTab> {
                         style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                       ),
                       const SizedBox(height: 14),
-                      if (waiters.isEmpty) ...[
+                      if (isSyncingInitial) ...[
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 20),
+                          child: Column(
+                            children: [
+                              CircularProgressIndicator(),
+                              SizedBox(height: 12),
+                              Text('Caricamento staff del ristorante...', style: TextStyle(color: Colors.black54)),
+                            ],
+                          ),
+                        ),
+                      ] else if (waiters.isEmpty) ...[
                         const Text(
-                          'Nessun cameriere sincronizzato per questo locale. Verifica il collegamento con la cassa centrale.',
+                          'Nessun cameriere configurato su questo ristorante. Aggiungilo dalla Cassa Centrale in Gestione -> Camerieri.',
                           textAlign: TextAlign.center,
                           style: TextStyle(color: Colors.redAccent),
                         ),
@@ -1356,14 +1373,14 @@ class _OrdersTabState extends State<OrdersTab> {
                         OutlinedButton.icon(
                           onPressed: () async {
                             await _pullCloudState();
-                            if (mounted) setState(() {});
                           },
                           icon: const Icon(Icons.refresh),
-                          label: const Text('Sincronizza dalla Cassa'),
+                          label: const Text('Riprova Sincronizzazione'),
                         ),
                       ] else ...[
                         DropdownButtonFormField<String>(
                           value: _lockSelectedWaiterId,
+                          hint: const Text('Seleziona il tuo nome...'),
                           decoration: const InputDecoration(
                             labelText: 'Cameriere',
                             prefixIcon: Icon(Icons.person),
@@ -1385,6 +1402,10 @@ class _OrdersTabState extends State<OrdersTab> {
                             border: OutlineInputBorder(),
                           ),
                           onSubmitted: (_) {
+                            if (_lockSelectedWaiterId == null) {
+                              widget.onNotify('Seleziona prima il tuo nome!', error: true);
+                              return;
+                            }
                             final chosen = waiters.firstWhere((w) => w.id == _lockSelectedWaiterId);
                             final entered = _lockWaiterPinCtrl.text.trim();
                             if (entered.isNotEmpty && (entered == chosen.pin || entered == widget.posConfig.adminPin)) {
@@ -1402,6 +1423,10 @@ class _OrdersTabState extends State<OrdersTab> {
                         const SizedBox(height: 16),
                         FilledButton.icon(
                           onPressed: () {
+                            if (_lockSelectedWaiterId == null) {
+                              widget.onNotify('Seleziona prima il tuo nome!', error: true);
+                              return;
+                            }
                             final chosen = waiters.firstWhere((w) => w.id == _lockSelectedWaiterId);
                             final entered = _lockWaiterPinCtrl.text.trim();
                             if (entered.isNotEmpty && (entered == chosen.pin || entered == widget.posConfig.adminPin)) {
@@ -1426,10 +1451,9 @@ class _OrdersTabState extends State<OrdersTab> {
                           TextButton.icon(
                             onPressed: () async {
                               await _pullCloudState();
-                              if (mounted) setState(() {});
                             },
                             icon: const Icon(Icons.sync, size: 16),
-                            label: const Text('Aggiorna', style: TextStyle(fontSize: 12)),
+                            label: const Text('Aggiorna Staff', style: TextStyle(fontSize: 12)),
                           ),
                           if (!kIsWeb)
                             TextButton.icon(

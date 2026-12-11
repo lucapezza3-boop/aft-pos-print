@@ -1,3 +1,4 @@
+import 'cloud_sync_service.dart';
 import 'package:flutter/foundation.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -302,6 +303,11 @@ class _MainShellState extends State<MainShell> {
               _posConfig = cfg;
             });
             _savePosConfig();
+            if (CloudSyncService.current.enabled && CloudSyncService.current.isPrintBridge) {
+              CloudSyncService.saveState({
+                'posConfig': _posConfig.toJson(),
+              });
+            }
           },
           onVerifyAdminPin: _verifyAdminPin,
         ),
