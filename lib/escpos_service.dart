@@ -600,4 +600,55 @@ class EscPosService {
     }
     await sendBytes(printer.ip, printer.port, bytes);
   }
+
+  static List<int> _escposQrCode(String data, {int moduleSize = 6}) {
+    final payload = utf8.encode(data);
+    final len = payload.length + 3;
+    final pL = len & 0xFF;
+    final pH = (len >> 8) & 0xFF;
+    return [
+      0x1D, 0x28, 0x6B, 0x04, 0x00, 0x31, 0x41, 0x32, 0x00, // Model 2
+      0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x43, moduleSize.clamp(3, 10), // Size
+      0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x45, 0x31, // Error correction M
+      0x1D, 0x28, 0x6B, pL, pH, 0x31, 0x50, 0x30, // Store data
+      ...payload,
+      0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x51, 0x30, // Print QR
+    ];
+  }
+
+  static Future<void> printClientQrSheet({
+    required PrinterDevice printer,
+    required String venueName,
+    required String venueId,
+    required String webQrUrl,
+    required String androidApkUrl,
+  }) async {
+    final bytes = <int>[
+      ...init,
+      ...alignCenter,
+      ...boldOn,
+      ...sizeDouble,
+      ..._txt('${venueName.toUpperCase()}\n'),
+      ...sizeNormal,
+      ..._txt('ACCESSO PALMARI & COMANDE\n'),
+      ..._txt(_divider('=')),
+      ..._txt('1. IPHONE / WEB APP (INQUADRA QR)\n'),
+      ...boldOff,
+      ..._escposQrCode(webQrUrl, moduleSize: 6),
+      ..._txt('\nID Locale: $venueId\n'),
+      ..._txt('Richiede PIN Cameriere per entrare\n'),
+      ..._txt(_divider('-')),
+      if (androidApkUrl.trim().isNotEmpty) ...[
+        ...boldOn,
+        ..._txt('2. SCARICA APP ANDROID (APK)\n'),
+        ...boldOff,
+        ..._escposQrCode(androidApkUrl.trim(), moduleSize: 6),
+        ..._txt('\n'),
+      ],
+      ..._txt(_divider('=')),
+      ..._txt('AFT Pos-Print Cloud System\n'),
+      ...cutPaper,
+    ];
+    await sendBytes(printer.ip, printer.port, bytes);
+  }
 }

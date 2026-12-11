@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'cloud_sync_service.dart';
 import 'dart:async';
@@ -104,6 +105,9 @@ class _OrdersTabState extends State<OrdersTab> {
   }
 
   int _mobileSubTab = 0; // 0 = Menu, 1 = Conto, 2 = Conti Aperti
+  bool _waiterUnlocked = false;
+  String? _lockSelectedWaiterId;
+  final TextEditingController _lockWaiterPinCtrl = TextEditingController();
 
   Future<void> _initCloudAndBridge() async {
     await CloudSyncService.load();
@@ -523,11 +527,32 @@ class _OrdersTabState extends State<OrdersTab> {
             ),
             actions: [
               TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
+              if (!kIsWeb)
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    try {
+                      final printer = widget.getPrinterByRole('default');
+                      await EscPosService.printClientQrSheet(
+                        printer: printer,
+                        venueName: venueNameCtrl.text.trim().isEmpty ? 'Ristorante' : venueNameCtrl.text.trim(),
+                        venueId: CloudSettings.slugifyVenue(venueIdCtrl.text),
+                        webQrUrl: webQrData,
+                        androidApkUrl: apkQrData,
+                      );
+                      widget.onNotify('Foglio QR Code inviato alla stampante (${printer.name})!');
+                    } catch (e) {
+                      widget.onNotify('Errore stampa QR: $e', error: true);
+                    }
+                  },
+                  icon: const Icon(Icons.print),
+                  label: const Text('Stampa QR su Scontrino'),
+                ),
               FilledButton.icon(
                 onPressed: () async {
+                  final cleanName = venueNameCtrl.text.trim().isEmpty ? 'Ristorante' : venueNameCtrl.text.trim();
                   final saved = CloudSettings(
                     enabled: enabled,
-                    venueName: venueNameCtrl.text.trim().isEmpty ? 'Ristorante' : venueNameCtrl.text.trim(),
+                    venueName: cleanName,
                     baseUrl: urlCtrl.text.trim(),
                     venueId: CloudSettings.slugifyVenue(venueIdCtrl.text),
                     secretKey: secretCtrl.text.trim().isEmpty ? '1234' : secretCtrl.text.trim(),
@@ -535,10 +560,11 @@ class _OrdersTabState extends State<OrdersTab> {
                     isPrintBridge: isBridge,
                   );
                   await CloudSyncService.save(saved);
+                  widget.posConfig.restaurantName = cleanName;
+                  widget.onPosConfigChanged(widget.posConfig);
                   if (ctx.mounted) Navigator.pop(ctx);
                   setState(() {});
                   if (isBridge) {
-                    // Pubblica subito menu, sale, tavoli e camerieri di questa cassa sul nuovo spazio cliente
                     await _pushCloudState();
                     await _pollAndPrintCloudJobs();
                   } else {
@@ -1205,9 +1231,232 @@ class _OrdersTabState extends State<OrdersTab> {
     }
   }
 
+  Future<void> _openMobilePairVenueDialog() async {
+    final linkCtrl = TextEditingController();
+    final venueCtrl = TextEditingController(text: CloudSyncService.current.venueId);
+    final secretCtrl = TextEditingController(text: CloudSyncService.current.secretKey);
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Collega Palmare al Ristorante'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: linkCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Incolla Link QR Cassa (opzionale)',
+                hintText: 'https://menudelgiorno.online/pos/?venue=...',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+              onChanged: (val) {
+                final uri = Uri.tryParse(val.trim());
+                if (uri != null) {
+                  final v = (uri.queryParameters['venue'] ?? '').trim();
+                  final s = (uri.queryParameters['secret'] ?? '').trim();
+                  if (v.isNotEmpty) venueCtrl.text = v;
+                  if (s.isNotEmpty) secretCtrl.text = s;
+                }
+              },
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: venueCtrl,
+              decoration: const InputDecoration(
+                labelText: 'ID Locale (es. pizzeria_da_mario)',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: secretCtrl,
+              decoration: const InputDecoration(
+                labelText: 'PIN Locale',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
+          FilledButton(
+            onPressed: () async {
+              final s = CloudSyncService.current;
+              s.enabled = true;
+              s.isPrintBridge = false;
+              s.venueId = CloudSettings.slugifyVenue(venueCtrl.text);
+              s.secretKey = secretCtrl.text.trim().isEmpty ? '1234' : secretCtrl.text.trim();
+              await CloudSyncService.save(s);
+              if (ctx.mounted) Navigator.pop(ctx);
+              await _pullCloudState();
+              if (mounted) setState(() {});
+              widget.onNotify('Collegato al locale ${s.venueId}!');
+            },
+            child: const Text('Collega'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWaiterLockScreen() {
+    final waiters = widget.posConfig.waiters;
+    if (waiters.isNotEmpty && (_lockSelectedWaiterId == null || !waiters.any((w) => w.id == _lockSelectedWaiterId))) {
+      _lockSelectedWaiterId = waiters.first.id;
+    }
+
+    return Scaffold(
+      backgroundColor: const Color(0xFFF3F6FB),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Card(
+                elevation: 4,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Icon(Icons.badge_outlined, size: 48, color: Color(0xFF0F62FE)),
+                      const SizedBox(height: 10),
+                      Text(
+                        widget.posConfig.restaurantName.toUpperCase(),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Spazio: ${CloudSyncService.current.venueId} • Accesso Riservato Staff',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(fontSize: 12, color: Colors.black54),
+                      ),
+                      const Divider(height: 28),
+                      const Text(
+                        'Scegli Cameriere per entrare',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 14),
+                      if (waiters.isEmpty) ...[
+                        const Text(
+                          'Nessun cameriere sincronizzato per questo locale. Verifica il collegamento con la cassa centrale.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: Colors.redAccent),
+                        ),
+                        const SizedBox(height: 12),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            await _pullCloudState();
+                            if (mounted) setState(() {});
+                          },
+                          icon: const Icon(Icons.refresh),
+                          label: const Text('Sincronizza dalla Cassa'),
+                        ),
+                      ] else ...[
+                        DropdownButtonFormField<String>(
+                          value: _lockSelectedWaiterId,
+                          decoration: const InputDecoration(
+                            labelText: 'Cameriere',
+                            prefixIcon: Icon(Icons.person),
+                            border: OutlineInputBorder(),
+                          ),
+                          items: waiters
+                              .map((w) => DropdownMenuItem(value: w.id, child: Text(w.name)))
+                              .toList(),
+                          onChanged: (id) => setState(() => _lockSelectedWaiterId = id),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _lockWaiterPinCtrl,
+                          obscureText: true,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'PIN Cameriere (o PIN Admin)',
+                            prefixIcon: Icon(Icons.lock),
+                            border: OutlineInputBorder(),
+                          ),
+                          onSubmitted: (_) {
+                            final chosen = waiters.firstWhere((w) => w.id == _lockSelectedWaiterId);
+                            final entered = _lockWaiterPinCtrl.text.trim();
+                            if (entered.isNotEmpty && (entered == chosen.pin || entered == widget.posConfig.adminPin)) {
+                              _lockWaiterPinCtrl.clear();
+                              setState(() {
+                                _activeWaiter = chosen;
+                                _waiterUnlocked = true;
+                              });
+                              widget.onNotify('Benvenuto ${chosen.name}!');
+                            } else {
+                              widget.onNotify('PIN Cameriere non valido!', error: true);
+                            }
+                          },
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          onPressed: () {
+                            final chosen = waiters.firstWhere((w) => w.id == _lockSelectedWaiterId);
+                            final entered = _lockWaiterPinCtrl.text.trim();
+                            if (entered.isNotEmpty && (entered == chosen.pin || entered == widget.posConfig.adminPin)) {
+                              _lockWaiterPinCtrl.clear();
+                              setState(() {
+                                _activeWaiter = chosen;
+                                _waiterUnlocked = true;
+                              });
+                              widget.onNotify('Benvenuto ${chosen.name}!');
+                            } else {
+                              widget.onNotify('PIN Cameriere non valido!', error: true);
+                            }
+                          },
+                          icon: const Icon(Icons.login),
+                          label: const Text('Entra nel Servizio'),
+                        ),
+                      ],
+                      const SizedBox(height: 10),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          TextButton.icon(
+                            onPressed: () async {
+                              await _pullCloudState();
+                              if (mounted) setState(() {});
+                            },
+                            icon: const Icon(Icons.sync, size: 16),
+                            label: const Text('Aggiorna', style: TextStyle(fontSize: 12)),
+                          ),
+                          if (!kIsWeb)
+                            TextButton.icon(
+                              onPressed: _openMobilePairVenueDialog,
+                              icon: const Icon(Icons.qr_code_scanner, size: 16),
+                              label: const Text('Cambia Locale', style: TextStyle(fontSize: 12)),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isMobile = MediaQuery.of(context).size.width < 750;
+    final requiresWaiterLock = kIsWeb || !CloudSyncService.current.isPrintBridge;
+    if (requiresWaiterLock && !_waiterUnlocked) {
+      return _buildWaiterLockScreen();
+    }
 
     if (isMobile) {
       return Scaffold(

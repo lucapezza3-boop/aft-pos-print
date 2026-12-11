@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -46,6 +47,8 @@ class MainShell extends StatefulWidget {
 
 class _MainShellState extends State<MainShell> {
   int _tabIndex = 0;
+  bool _isAppUnlocked = kIsWeb;
+  final TextEditingController _startupPinCtrl = TextEditingController();
   final SyncService _sync = SyncService();
 
   List<PrinterDevice> _printers = [
@@ -211,6 +214,77 @@ class _MainShellState extends State<MainShell> {
 
   @override
   Widget build(BuildContext context) {
+    if (!_isAppUnlocked) {
+      return Scaffold(
+        backgroundColor: const Color(0xFFF3F6FB),
+        body: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 400),
+            child: Card(
+              elevation: 4,
+              margin: const EdgeInsets.all(20),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Icon(Icons.lock_outline, size: 48, color: Color(0xFF0F62FE)),
+                    const SizedBox(height: 12),
+                    Text(
+                      _posConfig.restaurantName.toUpperCase(),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Cassa Centrale Protetta • Inserisci Password Admin',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 13, color: Colors.black54),
+                    ),
+                    const SizedBox(height: 20),
+                    TextField(
+                      controller: _startupPinCtrl,
+                      obscureText: true,
+                      keyboardType: TextInputType.number,
+                      autofocus: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Password / PIN Amministratore',
+                        prefixIcon: Icon(Icons.vpn_key),
+                        border: OutlineInputBorder(),
+                      ),
+                      onSubmitted: (_) {
+                        if (_startupPinCtrl.text.trim() == _posConfig.adminPin) {
+                          _startupPinCtrl.clear();
+                          setState(() => _isAppUnlocked = true);
+                        } else {
+                          _showMsg('Password Amministratore errata!', error: true);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton.icon(
+                      onPressed: () {
+                        if (_startupPinCtrl.text.trim() == _posConfig.adminPin) {
+                          _startupPinCtrl.clear();
+                          setState(() => _isAppUnlocked = true);
+                        } else {
+                          _showMsg('Password Amministratore errata!', error: true);
+                        }
+                      },
+                      icon: const Icon(Icons.lock_open),
+                      label: const Text('Sblocca Cassa'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     final tabEntries = <({Widget page, NavigationDestination dest, bool isExtra})>[
       (
         page: OrdersTab(
