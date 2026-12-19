@@ -3186,7 +3186,7 @@ class _OrdersTabState extends State<OrdersTab> {
                   '${item.name}${dNote.isNotEmpty ? " [$dNote]" : ""}${sentQ > 0 ? " (inv:$sentQ)" : ""}',
                   style: TextStyle(
                     fontWeight: FontWeight.w700,
-                    fontSize: mobile ? 14 : 12,
+                    fontSize: mobile ? 16 : 15,
                     color: sentQ > 0 && sentQ == q ? Colors.green.shade800 : Colors.black87,
                   ),
                 ),
@@ -3196,7 +3196,7 @@ class _OrdersTabState extends State<OrdersTab> {
           IconButton(
             padding: EdgeInsets.all(mobile ? 6 : 0),
             constraints: const BoxConstraints(),
-            icon: Icon(Icons.edit_note, size: mobile ? 22 : 18, color: dNote.isNotEmpty ? Colors.deepOrange : Colors.grey),
+            icon: Icon(Icons.edit_note, size: mobile ? 26 : 22, color: dNote.isNotEmpty ? Colors.deepOrange : Colors.grey),
             onPressed: () async {
               final res = await _editNoteDialog(item.name, dNote);
               if (res != null) {
@@ -3223,7 +3223,7 @@ class _OrdersTabState extends State<OrdersTab> {
           IconButton(
             padding: EdgeInsets.all(mobile ? 6 : 0),
             constraints: const BoxConstraints(),
-            icon: Icon(Icons.remove_circle_outline, size: mobile ? 24 : 18),
+            icon: Icon(Icons.remove_circle_outline, size: mobile ? 28 : 22),
             onPressed: () {
               final tab = _openLunchTables[validLunchTable];
               if (tab == null) return;
@@ -3243,12 +3243,12 @@ class _OrdersTabState extends State<OrdersTab> {
           ),
           Padding(
             padding: EdgeInsets.symmetric(horizontal: mobile ? 8 : 4),
-            child: Text('$q', style: TextStyle(fontWeight: FontWeight.w900, fontSize: mobile ? 16 : 13)),
+            child: Text('$q', style: TextStyle(fontWeight: FontWeight.w900, fontSize: mobile ? 18 : 16)),
           ),
           IconButton(
             padding: EdgeInsets.all(mobile ? 6 : 0),
             constraints: const BoxConstraints(),
-            icon: Icon(Icons.add_circle, size: mobile ? 26 : 18, color: const Color(0xFF0F62FE)),
+            icon: Icon(Icons.add_circle, size: mobile ? 30 : 24, color: const Color(0xFF0F62FE)),
             onPressed: () {
               final tab = _getOrCreateLunchTab(validLunchTable);
               final lIdx = tab.lines.indexWhere((l) => l.productId == item.id);
@@ -3476,11 +3476,11 @@ class _OrdersTabState extends State<OrdersTab> {
                         children: [
                           Row(
                             children: [
-                              const Icon(Icons.restaurant_menu, size: 16, color: Color(0xFF0F62FE)),
-                              const SizedBox(width: 6),
+                              const Icon(Icons.restaurant_menu, size: 22, color: Color(0xFF0F62FE)),
+                              const SizedBox(width: 8),
                               Text(
                                 sec.toUpperCase(),
-                                style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: Color(0xFF0F62FE)),
+                                style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 18, color: Color(0xFF0F62FE)),
                               ),
                             ],
                           ),
@@ -3689,8 +3689,19 @@ class _OrdersTabState extends State<OrdersTab> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Text(sec.toUpperCase(), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                                const Divider(),
+                                Row(
+                                  children: [
+                                    const Icon(Icons.restaurant_menu, size: 20, color: Color(0xFF0F62FE)),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        sec.toUpperCase(),
+                                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 17, color: Color(0xFF0F62FE)),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const Divider(thickness: 1.5),
                                 Expanded(
                                   child: ListView.builder(
                                     itemCount: items.length,
